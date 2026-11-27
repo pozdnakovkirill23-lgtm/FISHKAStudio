@@ -3,6 +3,7 @@ FISHKA STUDIO — Telegram Mini App
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
 """
+import requests
 import os
 import re
 import urllib.parse
