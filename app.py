@@ -8,6 +8,7 @@ import re
 import urllib.parse
 import threading
 import logging
+import time
 from flask import Flask, request, jsonify, render_template_string
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
@@ -81,7 +82,7 @@ $("idea").onclick=()=>{$("prompt").value=ideas[Math.floor(Math.random()*ideas.le
 $("enhance").onclick=()=>{let p=buildPrompt();if(!p){toast("Сначала напиши идею");return}$("prompt").value=p;lastPrompt=p;toast("Промт прокачан ✨");haptic("notificationOccurred")};
 $("copy").onclick=async()=>{let p=buildPrompt();if(!p){toast("Пока нечего копировать");return}try{await navigator.clipboard.writeText(p);toast("Промт скопирован")}catch(e){$("prompt").select();toast("Выдели и скопируй промт")}};
 async function generate(){if(busy)return;let p=buildPrompt();if(!p){toast("Добавь идею для изображения");return}busy=true;lastPrompt=p;$("generate").disabled=true;$("loader").style.display="block";$("result").style.display="none";$("loadtext").textContent="Генерируем изображение…";haptic("impactOccurred");
-try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});const d=await r.json();if(!r.ok||!d.image_url)throw Error(d.error||"Не удалось создать изображение");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
+try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});let d=await r.json();if(!r.ok||!d.request_id)throw Error(d.error||"Не удалось отправить запрос");$("loadtext").textContent="Запрос в очереди AI Horde…";let started=Date.now();while(Date.now()-started<300000){await new Promise(resolve=>setTimeout(resolve,4500));const sr=await fetch("/api/status/"+encodeURIComponent(d.request_id));d=await sr.json();if(!sr.ok)throw Error(d.error||"Ошибка проверки очереди");if(d.image_url)break;if(d.done&& !d.image_url)throw Error(d.error||"AI Horde не смог выполнить запрос");$("loadtext").textContent=d.wait_time?`В очереди · примерно ${Math.max(1,Math.ceil(d.wait_time/60))} мин`:"В очереди AI Horde · ждём свободный GPU…"}if(!d.image_url)throw Error("Генерация заняла слишком долго. Попробуй ещё раз.");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
 $("generate").onclick=generate;$("again").onclick=generate;$("open").onclick=()=>{if(lastUrl)tg?.openLink?tg.openLink(lastUrl):window.open(lastUrl,"_blank")};
 </script>
 </body></html>
@@ -103,6 +104,7 @@ def enhance_prompt():
 
 @app.route("/api/generate", methods=["POST"])
 def generate_image():
+    """Submit an anonymous, keyless request to AI Horde."""
     data = request.get_json(silent=True) or {}
     prompt = str(data.get("prompt", "")).strip()
     if not prompt:
@@ -110,16 +112,84 @@ def generate_image():
     prompt = prompt[:1500]
     try:
         width, height = (int(x) for x in str(data.get("ratio", "1024,1024")).split(","))
-        if width not in (832, 1024, 1216, 1792) or height not in (832, 1024, 1216, 1792):
+        allowed = {832, 1024, 1216, 1792}
+        if width not in allowed or height not in allowed:
             width, height = 1024, 1024
     except (ValueError, TypeError):
         width, height = 1024, 1024
-    encoded = urllib.parse.quote(prompt, safe="")
-    image_url = (
-        f"https://image.pollinations.ai/prompt/{encoded}"
-        f"?width={width}&height={height}&nologo=true&model=flux"
-    )
-    return jsonify({"image_url": image_url})
+
+    payload = {
+        "prompt": prompt,
+        "params": {
+            "width": width,
+            "height": height,
+            "steps": 25,
+            "n": 1,
+            "cfg_scale": 7,
+            "sampler_name": "k_euler",
+        },
+        "models": ["stable_diffusion"],
+        "dry_run": False,
+    }
+    headers = {
+        "apikey": "0000000000",
+        "Client-Agent": "FishkaStudio:2.0:TelegramMiniApp",
+        "Content-Type": "application/json",
+    }
+    try:
+        response = requests.post(
+            "https://aihorde.net/api/v2/generate/async",
+            json=payload, headers=headers, timeout=25,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("id"):
+            return jsonify(error=result.get("message", "AI Horde не вернул ID запроса")), 502
+        return jsonify({
+            "request_id": result["id"],
+            "wait_time": result.get("wait_time", 0),
+            "queue_position": result.get("queue_position", 0),
+        })
+    except requests.RequestException as exc:
+        logging.warning("AI Horde submit error: %s", exc)
+        return jsonify(error="AI Horde сейчас недоступен. Попробуй чуть позже."), 502
+
+@app.route("/api/status/<request_id>", methods=["GET"])
+def image_status(request_id):
+    """Poll AI Horde and return the first completed image."""
+    if not re.fullmatch(r"[a-fA-F0-9-]{8,64}", request_id):
+        return jsonify(error="Некорректный ID запроса"), 400
+    headers = {
+        "apikey": "0000000000",
+        "Client-Agent": "FishkaStudio:2.0:TelegramMiniApp",
+    }
+    try:
+        response = requests.get(
+            f"https://aihorde.net/api/v2/generate/status/{request_id}",
+            headers=headers, timeout=20,
+        )
+        response.raise_for_status()
+        status = response.json()
+        if status.get("done") and status.get("generations"):
+            image = status["generations"][0].get("img", "")
+            # Horde usually returns a base64 data URI; also accept a direct URL.
+            if image.startswith("http://") or image.startswith("https://") or image.startswith("data:image/"):
+                image_url = image
+            elif image:
+                image_url = "data:image/png;base64," + image
+            else:
+                image_url = ""
+            if image_url:
+                return jsonify(done=True, image_url=image_url)
+            return jsonify(done=True, error="AI Horde завершил запрос, но не вернул изображение")
+        return jsonify(
+            done=bool(status.get("done")),
+            wait_time=status.get("wait_time", 0),
+            queue_position=status.get("queue_position", 0),
+        )
+    except requests.RequestException as exc:
+        logging.warning("AI Horde status error: %s", exc)
+        return jsonify(error="Не удалось проверить статус AI Horde"), 502
 
 @app.route("/health")
 def health():
