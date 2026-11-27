@@ -82,7 +82,7 @@ $("idea").onclick=()=>{$("prompt").value=ideas[Math.floor(Math.random()*ideas.le
 $("enhance").onclick=()=>{let p=buildPrompt();if(!p){toast("Сначала напиши идею");return}$("prompt").value=p;lastPrompt=p;toast("Промт прокачан ✨");haptic("notificationOccurred")};
 $("copy").onclick=async()=>{let p=buildPrompt();if(!p){toast("Пока нечего копировать");return}try{await navigator.clipboard.writeText(p);toast("Промт скопирован")}catch(e){$("prompt").select();toast("Выдели и скопируй промт")}};
 async function generate(){if(busy)return;let p=buildPrompt();if(!p){toast("Добавь идею для изображения");return}busy=true;lastPrompt=p;$("generate").disabled=true;$("loader").style.display="block";$("result").style.display="none";$("loadtext").textContent="Генерируем изображение…";haptic("impactOccurred");
-try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});let d=await r.json();if(!r.ok||!d.request_id)throw Error(d.error||"Не удалось отправить запрос");$("loadtext").textContent="Запрос в очереди AI Horde…";let started=Date.now();while(Date.now()-started<300000){await new Promise(resolve=>setTimeout(resolve,4500));const sr=await fetch("/api/status/"+encodeURIComponent(d.request_id));d=await sr.json();if(!sr.ok)throw Error(d.error||"Ошибка проверки очереди");if(d.image_url)break;if(d.done&& !d.image_url)throw Error(d.error||"AI Horde не смог выполнить запрос");$("loadtext").textContent=d.wait_time?`В очереди · примерно ${Math.max(1,Math.ceil(d.wait_time/60))} мин`:"В очереди AI Horde · ждём свободный GPU…"}if(!d.image_url)throw Error("Генерация заняла слишком долго. Попробуй ещё раз.");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
+try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});let d;try{d=await r.json()}catch(parseError){throw Error("Сервер вернул HTML вместо JSON. Проверь обновлённый Python-файл и перезапусти приложение.")}if(!r.ok||!d.request_id)throw Error(d.error||"Не удалось отправить запрос");$("loadtext").textContent="Запрос в очереди AI Horde…";let started=Date.now();while(Date.now()-started<300000){await new Promise(resolve=>setTimeout(resolve,4500));const sr=await fetch("/api/status/"+encodeURIComponent(d.request_id));try{d=await sr.json()}catch(parseError){throw Error("Сервер статуса вернул HTML вместо JSON. Перезапусти обновлённый файл.")}if(!sr.ok)throw Error(d.error||"Ошибка проверки очереди");if(d.image_url)break;if(d.done&& !d.image_url)throw Error(d.error||"AI Horde не смог выполнить запрос");$("loadtext").textContent=d.wait_time?`В очереди · примерно ${Math.max(1,Math.ceil(d.wait_time/60))} мин`:"В очереди AI Horde · ждём свободный GPU…"}if(!d.image_url)throw Error("Генерация заняла слишком долго. Попробуй ещё раз.");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
 $("generate").onclick=generate;$("again").onclick=generate;$("open").onclick=()=>{if(lastUrl)tg?.openLink?tg.openLink(lastUrl):window.open(lastUrl,"_blank")};
 </script>
 </body></html>
@@ -141,8 +141,19 @@ def generate_image():
             "https://aihorde.net/api/v2/generate/async",
             json=payload, headers=headers, timeout=25,
         )
-        response.raise_for_status()
-        result = response.json()
+        if not response.ok:
+            try:
+                upstream = response.json()
+                detail = upstream.get("message") or upstream.get("errors") or upstream
+            except ValueError:
+                detail = "AI Horde вернул HTML вместо JSON (HTTP %s)" % response.status_code
+            logging.warning("AI Horde submit HTTP %s: %s", response.status_code, detail)
+            return jsonify(error="AI Horde: %s" % str(detail)[:350]), 502
+        try:
+            result = response.json()
+        except ValueError:
+            logging.warning("AI Horde submit returned non-JSON: %s", response.text[:250])
+            return jsonify(error="AI Horde вернул некорректный ответ. Попробуй позже."), 502
         if not result.get("id"):
             return jsonify(error=result.get("message", "AI Horde не вернул ID запроса")), 502
         return jsonify({
@@ -164,12 +175,39 @@ def image_status(request_id):
         "Client-Agent": "FishkaStudio:2.0:TelegramMiniApp",
     }
     try:
+        # The lightweight check endpoint is designed for queue polling.
         response = requests.get(
-            f"https://aihorde.net/api/v2/generate/status/{request_id}",
+            f"https://aihorde.net/api/v2/generate/check/{request_id}",
             headers=headers, timeout=20,
         )
-        response.raise_for_status()
-        status = response.json()
+        if not response.ok:
+            try:
+                detail = response.json().get("message", "HTTP %s" % response.status_code)
+            except ValueError:
+                detail = "AI Horde вернул HTML (HTTP %s)" % response.status_code
+            return jsonify(error="Ошибка AI Horde: %s" % str(detail)[:250]), 502
+        try:
+            check = response.json()
+        except ValueError:
+            return jsonify(error="AI Horde прислал не JSON при проверке очереди"), 502
+        if check.get("done") or check.get("finished", 0) >= 1:
+            # Fetch final image only once the job is completed.
+            final_response = requests.get(
+                f"https://aihorde.net/api/v2/generate/status/{request_id}",
+                headers=headers, timeout=25,
+            )
+            if not final_response.ok:
+                return jsonify(error="AI Horde завершил запрос, но не отдал результат"), 502
+            try:
+                status = final_response.json()
+            except ValueError:
+                return jsonify(error="AI Horde вернул HTML вместо изображения/JSON"), 502
+        else:
+            return jsonify(
+                done=False,
+                wait_time=check.get("wait_time", 0),
+                queue_position=check.get("queue_position", 0),
+            )
         if status.get("done") and status.get("generations"):
             image = status["generations"][0].get("img", "")
             # Horde usually returns a base64 data URI; also accept a direct URL.
