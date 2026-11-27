@@ -1,7 +1,5 @@
 
 
-python -m pip install Flask
-
 
 """
 FISHKA MINI APP — ALL-IN-ONE
