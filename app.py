@@ -20,7 +20,8 @@ import requests
 #  CONFIG
 # ═══════════════════════════════════════════════════════════════════
 
-TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
+TOKEN = os.getenv("BOT_TOKEN") or "9286939041:AAGpFo7mNPiOJB84L-Suxh0zgcdFdZfWRbM
+"
 
 # ВАЖНО: Сюда вставь HTTPS-ссылку, на которой будет крутиться этот скрипт.
 # Например: "https://my-fishka-app.onrender.com"
