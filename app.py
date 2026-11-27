@@ -20,7 +20,7 @@ import requests
 #  CONFIG
 # ═══════════════════════════════════════════════════════════════════
 
-TOKEN = os.getenv("BOT_TOKEN") or "9286939041AAGpFo7mNPiOJB84L-Suxh0zgcdFdZfWRbM
+TOKEN = os.getenv("BOT_TOKEN") or "9286939041:AAGpFo7mNPiOJB84LSuxh0zgcdFdZfWRbM
 "
 
 # ВАЖНО: Сюда вставь HTTPS-ссылку, на которой будет крутиться этот скрипт.
