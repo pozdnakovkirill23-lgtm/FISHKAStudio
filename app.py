@@ -82,7 +82,7 @@ $("idea").onclick=()=>{$("prompt").value=ideas[Math.floor(Math.random()*ideas.le
 $("enhance").onclick=()=>{let p=buildPrompt();if(!p){toast("Сначала напиши идею");return}$("prompt").value=p;lastPrompt=p;toast("Промт прокачан ✨");haptic("notificationOccurred")};
 $("copy").onclick=async()=>{let p=buildPrompt();if(!p){toast("Пока нечего копировать");return}try{await navigator.clipboard.writeText(p);toast("Промт скопирован")}catch(e){$("prompt").select();toast("Выдели и скопируй промт")}};
 async function generate(){if(busy)return;let p=buildPrompt();if(!p){toast("Добавь идею для изображения");return}busy=true;lastPrompt=p;$("generate").disabled=true;$("loader").style.display="block";$("result").style.display="none";$("loadtext").textContent="Генерируем изображение…";haptic("impactOccurred");
-try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});let d;try{d=await r.json()}catch(parseError){throw Error("Сервер вернул HTML вместо JSON. Проверь обновлённый Python-файл и перезапусти приложение.")}if(!r.ok||!d.request_id)throw Error(d.error||"Не удалось отправить запрос");$("loadtext").textContent="Запрос в очереди AI Horde…";let started=Date.now();while(Date.now()-started<300000){await new Promise(resolve=>setTimeout(resolve,4500));const sr=await fetch("/api/status/"+encodeURIComponent(d.request_id));try{d=await sr.json()}catch(parseError){throw Error("Сервер статуса вернул HTML вместо JSON. Перезапусти обновлённый файл.")}if(!sr.ok)throw Error(d.error||"Ошибка проверки очереди");if(d.image_url)break;if(d.done&& !d.image_url)throw Error(d.error||"AI Horde не смог выполнить запрос");$("loadtext").textContent=d.wait_time?`В очереди · примерно ${Math.max(1,Math.ceil(d.wait_time/60))} мин`:"В очереди AI Horde · ждём свободный GPU…"}if(!d.image_url)throw Error("Генерация заняла слишком долго. Попробуй ещё раз.");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
+try{const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({prompt:p,ratio:$("ratio").value})});const raw=await r.text();let d;try{d=JSON.parse(raw)}catch(parseError){const preview=raw.replace(/<[^>]*>/g," ").replace(/\\s+/g," ").trim().slice(0,120);throw Error("Ответ не JSON · HTTP "+r.status+" · "+r.url+" · "+(preview||r.headers.get("content-type")||"пустой ответ"))}if(!r.ok||!d.request_id)throw Error(d.error||"Не удалось отправить запрос");$("loadtext").textContent="Запрос в очереди AI Horde…";let started=Date.now();while(Date.now()-started<300000){await new Promise(resolve=>setTimeout(resolve,4500));const sr=await fetch("/api/status/"+encodeURIComponent(d.request_id),{headers:{"Accept":"application/json"}});const statusRaw=await sr.text();try{d=JSON.parse(statusRaw)}catch(parseError){throw Error("Статус не JSON · HTTP "+sr.status+" · "+sr.url+" · "+statusRaw.replace(/<[^>]*>/g," ").replace(/\\s+/g," ").trim().slice(0,100))}if(!sr.ok)throw Error(d.error||"Ошибка проверки очереди");if(d.image_url)break;if(d.done&& !d.image_url)throw Error(d.error||"AI Horde не смог выполнить запрос");$("loadtext").textContent=d.wait_time?`В очереди · примерно ${Math.max(1,Math.ceil(d.wait_time/60))} мин`:"В очереди AI Horde · ждём свободный GPU…"}if(!d.image_url)throw Error("Генерация заняла слишком долго. Попробуй ещё раз.");lastUrl=d.image_url;$("image").src=d.image_url;$("result").style.display="block";$("historypanel").style.display="block";const thumb=document.createElement("img");thumb.src=d.image_url;thumb.alt="Работа";thumb.onclick=()=>{$("image").src=d.image_url;$("result").style.display="block";lastUrl=d.image_url};$("history").prepend(thumb);if($("history").children.length>8)$("history").lastChild.remove();haptic("notificationOccurred");$("result").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){toast("Ошибка: "+e.message)}finally{$("loader").style.display="none";$("generate").disabled=false;busy=false}}
 $("generate").onclick=generate;$("again").onclick=generate;$("open").onclick=()=>{if(lastUrl)tg?.openLink?tg.openLink(lastUrl):window.open(lastUrl,"_blank")};
 </script>
 </body></html>
@@ -231,7 +231,16 @@ def image_status(request_id):
 
 @app.route("/health")
 def health():
-    return jsonify(status="ok")
+    return jsonify(status="ok", service="Fishka Studio AI Horde", version="horde-fixed-2")
+
+@app.route("/api")
+def api_info():
+    return jsonify(
+        service="Fishka Studio",
+        generator="AI Horde",
+        endpoints=["POST /api/generate", "GET /api/status/<request_id>"],
+        version="horde-fixed-2",
+    )
 
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
