@@ -169,8 +169,8 @@ textarea:focus { border-color: #8b5cf6; }
         <div class="panel" id="result-panel" style="display:none;">
             <div class="section-head"><b>03 / Результат</b></div>
             <textarea id="result-text" style="min-height:140px;" readonly></textarea>
-            <button class="primary" onclick="copyResult()">📋 Скопировать промт</button>
-            <button class="secondary" onclick="shareResult()">📤 Опубликовать в Галерею</button>
+            <button class="primary" onclick="copyResult()"> Скопировать промт</button>
+            <button class="secondary" onclick="shareResult()">Опубликовать в Галерею</button>
         </div>
     </div>
 
@@ -207,7 +207,7 @@ function toggleTheme() {
     const body = document.body;
     const isDark = body.getAttribute('data-theme') === 'dark';
     body.setAttribute('data-theme', isDark ? 'light' : 'dark');
-    document.getElementById('theme-toggle').textContent = isDark ? '☀️' : '🌙';
+    document.getElementById('theme-toggle').textContent = isDark ? 'Светлая тема' : 'Темная тема';
     localStorage.setItem('theme', isDark ? 'light' : 'dark');
 }
 if (localStorage.getItem('theme') === 'light') {
@@ -254,7 +254,7 @@ function startVoice() {
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
-    toast("🎤 Говори...");
+    toast("Микрофон Говори...");
     
     recognition.onresult = (event) => {
         const speechResult = event.results[0][0].transcript;
@@ -312,7 +312,7 @@ async function enhancePrompt() {
             localStorage.setItem('fishka_limit', JSON.stringify(limitData));
             updateLimitUI();
             
-            toast("Промт готов! ✨");
+            toast("Промт готов! ");
         } else {
             toast("Ошибка: " + (data.error || "Неизвестно"));
         }
@@ -339,7 +339,7 @@ async function shareResult() {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ prompt: text })
         });
-        toast("Добавлено в галерею! 🌍");
+        toast("Добавлено в галерею промтов !");
     } catch (e) {
         toast("Не удалось добавить в галерею");
     }
@@ -489,7 +489,7 @@ def send_welcome(message):
     markup.add(InlineKeyboardButton("🚀 Открыть Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать в Fishka Studio ✨\nГолосовой ввод, лимиты, галерея и темы — всё внутри!",
+        "Добро пожаловать в Fishka Studio ✨\Бесплатный Промт-Генератор для изображений!
         reply_markup=markup,
     )
 
