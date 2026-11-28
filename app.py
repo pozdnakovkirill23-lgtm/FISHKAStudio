@@ -1,12 +1,12 @@
 """
-FISHKA STUDIO — Telegram Mini App (with Admin, Stars Monetization & Referral System)
+FISHKA STUDIO — Telegram Mini App (with Admin Logs, Photo Broadcast, Stars Monetization & Referral System)
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
 """
 import os
-import re
+import io
+import html
 import time
-import random
 import threading
 import logging
 import urllib.parse
@@ -18,7 +18,7 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 
 # CONFIG
 TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
-PUBLIC_URL = "https://fishkastudio.onrender.com" 
+PUBLIC_URL = "https://fishkastudio.onrender.com"
 ADMIN_ID = 5339449228
 
 logging.basicConfig(level=logging.INFO)
@@ -36,6 +36,8 @@ USERS_DB = {}
 # {
 #    "is_vip": False,
 #    "bonus_generations": 0,
+#    "used_today": 0,
+#    "last_gen_date": "YYYY-MM-DD",
 #    "invited_refs": [],
 #    "referrer_id": None,
 #    "created_at": datetime
@@ -46,18 +48,40 @@ STATS = {
     "total_stars_earned": 0,
     "recent_logs": []
 }
+MAX_LOGS = 50
+
+
+def add_log(log_type, user_id, title, details=""):
+    STATS["recent_logs"].insert(0, {
+        "time": datetime.now().strftime("%d.%m %H:%M:%S"),
+        "type": log_type,
+        "user_id": user_id,
+        "title": str(title),
+        "details": str(details)
+    })
+    if len(STATS["recent_logs"]) > MAX_LOGS:
+        STATS["recent_logs"].pop()
+
 
 def get_or_create_user(user_id):
     user_id = int(user_id)
+    today = datetime.now().strftime("%Y-%m-%d")
     if user_id not in USERS_DB:
         USERS_DB[user_id] = {
             "is_vip": False,
             "bonus_generations": 0,
+            "used_today": 0,
+            "last_gen_date": today,
             "invited_refs": [],
             "referrer_id": None,
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
         }
+    else:
+        if USERS_DB[user_id].get("last_gen_date") != today:
+            USERS_DB[user_id]["used_today"] = 0
+            USERS_DB[user_id]["last_gen_date"] = today
     return USERS_DB[user_id]
+
 
 HTML_TEMPLATE = r"""
 <!doctype html>
@@ -126,8 +150,8 @@ button { cursor: pointer; border: none; background: none; color: inherit; }
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 12px 16px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;
 }
-.vip-badge { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; background: var(--gold); color: #000; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; }
-.regular-badge { font-size: 11px; background: var(--accent-dim); color: var(--accent); padding: 2px 6px; border-radius: 4px; }
+.vip-badge { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; background: var(--gold); color: #000; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-block; }
+.regular-badge { font-size: 11px; background: var(--accent-dim); color: var(--accent); padding: 2px 6px; border-radius: 4px; display: inline-block; }
 
 /* Panels */
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px; margin-bottom: 16px; }
@@ -160,6 +184,27 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
 .btn-gold:hover { opacity: 0.9; }
 .btn-danger { width: 100%; padding: 13px; background: var(--danger); color: #fff; border-radius: 6px; font-weight: 600; font-size: 14px; margin-top: 10px; }
 
+/* File upload in Broadcast */
+.file-upload-box {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--bg); border: 1px dashed var(--border); border-radius: 6px;
+    padding: 10px 12px; margin-bottom: 10px; font-size: 12px; color: var(--text-muted);
+}
+.file-upload-btn {
+    padding: 6px 12px; background: var(--accent-dim); color: var(--accent);
+    border-radius: 4px; font-weight: 600; font-size: 12px; cursor: pointer;
+}
+.preview-img-wrap {
+    display: none; position: relative; margin-bottom: 10px;
+}
+.preview-img-wrap img {
+    width: 100%; max-height: 180px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border);
+}
+.preview-remove-btn {
+    position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.75);
+    color: #fff; border-radius: 4px; padding: 4px 8px; font-size: 11px; font-weight: 600;
+}
+
 /* Loader */
 .loader { display: none; text-align: center; padding: 20px 0; }
 .spinner { width: 20px; height: 20px; margin: 0 auto 12px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
@@ -171,11 +216,18 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
 .result-text { font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.6; background: var(--bg); padding: 14px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 14px; white-space: pre-wrap; word-break: break-word; }
 
 /* Gallery & Logs */
-.gallery-grid { display: grid; gap: 12px; }
+.gallery-grid { display: grid; gap: 10px; }
 .gallery-card { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 14px; }
-.gallery-text { font-size: 13px; line-height: 1.5; margin-bottom: 10px; color: var(--text); }
+.gallery-text { font-size: 13px; line-height: 1.5; margin-bottom: 10px; color: var(--text); word-break: break-word; }
 .gallery-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-muted); }
 .gallery-btn { font-weight: 600; color: var(--accent); padding: 4px 8px; border: 1px solid var(--accent-dim); border-radius: 4px; }
+
+.logs-container { max-height: 320px; overflow-y: auto; display: grid; gap: 8px; padding-right: 2px; }
+.log-item { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 12px; }
+.log-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--text-muted); }
+.log-type { padding: 2px 6px; border-radius: 3px; font-weight: 600; background: var(--accent-dim); color: var(--accent); }
+.log-title { font-weight: 500; color: var(--text); word-break: break-word; }
+.log-details { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted); margin-top: 4px; word-break: break-word; }
 
 /* Admin Stats Cards */
 .admin-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
@@ -220,7 +272,7 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
         </div>
         <div style="text-align:right;">
             <div style="font-size:12px; color:var(--text-muted);">Бонусы / Рефералы</div>
-            <div style="font-weight:600; font-size:13px;" id="user-ref-count">0 чел. (+0 бонусов)</div>
+            <div style="font-weight:600; font-size:13px;" id="user-ref-count">0 чел. (+0 бон.)</div>
         </div>
     </div>
 
@@ -253,7 +305,7 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
             </select>
             <button class="btn-primary" id="enhance" onclick="enhancePrompt()">Enhance Prompt</button>
             <button class="btn-secondary" onclick="getRandomIdea()">Random Idea</button>
-            
+
             <div class="loader" id="loader">
                 <div class="spinner"></div>
                 <span>Processing...</span>
@@ -285,13 +337,13 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
     <div id="tab-profile" style="display:none;">
         <div class="panel">
             <div class="section-head"><h2>⭐ Подписка VIP</h2></div>
-            <p style="font-size:13px; color:var(--text-muted); margin-top:0;">Получите **безлимитные генерации** без дневных ограничений и приоритетный сервер.</p>
+            <p style="font-size:13px; color:var(--text-muted); margin-top:0;">Получите <b>безлимитные генерации</b> без дневных ограничений и приоритетный сервер.</p>
             <button class="btn-gold" onclick="buyVipStars()">Купить VIP статус (50 Telegram Stars ⭐)</button>
         </div>
 
         <div class="panel">
             <div class="section-head"><h2>👥 Реферальная программа</h2></div>
-            <p style="font-size:13px; color:var(--text-muted); margin-top:0;">Приглашайте друзей и получайте **+5 дополнительных генераций** за каждого!</p>
+            <p style="font-size:13px; color:var(--text-muted); margin-top:0;">Приглашайте друзей и получайте <b>+5 дополнительных генераций</b> за каждого!</p>
             <input type="text" id="ref-link-input" readonly value="Загрузка ссылки..." style="margin-bottom:10px;">
             <button class="btn-primary" onclick="copyRefLink()">Скопировать реф-ссылку</button>
         </div>
@@ -304,7 +356,7 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
                 <h2>Admin Control Center</h2>
                 <span class="limit-badge">ID: 5339449228</span>
             </div>
-            
+
             <div class="admin-grid">
                 <div class="admin-card">
                     <div class="admin-card-val" id="adm-stat-users">0</div>
@@ -319,14 +371,47 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
                     <div class="admin-card-lbl">Звезды</div>
                 </div>
             </div>
-            
-            <button class="btn-secondary" onclick="loadAdminStats()">Обновить статистику</button>
+
+            <button class="btn-secondary" onclick="loadAdminStats()">Обновить статистику и логи</button>
             <button class="btn-danger" onclick="adminClearGallery()">Очистить галерею</button>
         </div>
 
         <div class="panel">
+            <div class="section-head">
+                <h2>Рассылка (Текст + Фото)</h2>
+            </div>
+            <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:10px;" placeholder="Введите текст или подпись к фото..."></textarea>
+
+            <div class="file-upload-box">
+                <span id="broadcast-file-name">Фото не выбрано</span>
+                <label class="file-upload-btn">
+                    📷 Выбрать фото
+                    <input type="file" id="broadcast-photo" accept="image/*" style="display:none;" onchange="handlePhotoSelect(this)">
+                </label>
+            </div>
+
+            <div class="preview-img-wrap" id="broadcast-preview-wrap">
+                <img id="broadcast-preview-img" src="" alt="Preview">
+                <button class="preview-remove-btn" onclick="clearBroadcastPhoto()">✕ Убрать фото</button>
+            </div>
+
+            <input type="text" id="broadcast-photo-url" placeholder="Или вставьте ссылку на фото (необязательно)" style="margin-bottom:10px;">
+            <button class="btn-primary" id="btn-broadcast" onclick="adminBroadcast()">Отправить рассылку</button>
+        </div>
+
+        <div class="panel">
+            <div class="section-head">
+                <h2>Логи активности</h2>
+                <button style="font-size:12px; color:var(--accent); font-weight:600;" onclick="loadAdminStats()">Обновить</button>
+            </div>
+            <div class="logs-container" id="admin-logs-list">
+                <div style="color:var(--text-muted); font-size:12px;">Логов пока нет...</div>
+            </div>
+        </div>
+
+        <div class="panel">
             <div class="section-head"><h2>Управление баннером</h2></div>
-            <input type="text" id="banner-input" placeholder="Введите текст объявлений..." style="margin-bottom:10px;">
+            <input type="text" id="banner-input" placeholder="Введите текст объявления..." style="margin-bottom:10px;">
             <button class="btn-primary" onclick="adminSetBanner()">Обновить баннер</button>
         </div>
 
@@ -334,12 +419,6 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
             <div class="section-head"><h2>Выдать VIP по Telegram ID</h2></div>
             <input type="text" id="grant-vip-id" placeholder="Telegram ID пользователя" style="margin-bottom:10px;">
             <button class="btn-gold" onclick="adminGrantVip()">Выдать VIP</button>
-        </div>
-
-        <div class="panel">
-            <div class="section-head"><h2>Рассылка пользователям</h2></div>
-            <textarea id="broadcast-msg" style="min-height:70px; margin-bottom:10px;" placeholder="Текст сообщения..."></textarea>
-            <button class="btn-primary" onclick="adminBroadcast()">Отправить рассылку</button>
         </div>
     </div>
 </div>
@@ -354,8 +433,8 @@ select { width: 100%; padding: 12px 14px; background: var(--bg); border: 1px sol
 <div class="toast" id="toast"></div>
 
 <script>
-const tg = window.Telegram?.WebApp; 
-tg?.ready(); 
+const tg = window.Telegram?.WebApp;
+tg?.ready();
 tg?.expand();
 
 const ADMIN_ID = 5339449228;
@@ -365,12 +444,25 @@ if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').style.display = 'block';
 }
 
+function escapeHtml(text) {
+    return String(text || '')
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+}
+
 function toggleTheme() {
     const b = document.body;
     const isDark = b.getAttribute('data-theme') === 'dark';
     b.setAttribute('data-theme', isDark ? 'light' : 'dark');
     document.getElementById('theme-toggle').textContent = isDark ? 'Light' : 'Dark';
     localStorage.setItem('theme', isDark ? 'light' : 'dark');
+}
+if (localStorage.getItem('theme') === 'light') {
+    document.body.setAttribute('data-theme', 'light');
+    document.getElementById('theme-toggle').textContent = 'Dark';
 }
 
 let isVipUser = false;
@@ -381,15 +473,15 @@ async function loadUserData() {
     try {
         const res = await fetch(`/api/user_info?user_id=${currentUserId}`);
         const data = await res.json();
-        
+
         if (data.banner) {
             document.getElementById('banner-area').style.display = 'flex';
             document.getElementById('banner-text').textContent = data.banner;
         }
-        
+
         isVipUser = data.is_vip;
         userBonusCount = data.bonus_generations;
-        
+
         const badge = document.getElementById('user-status-badge');
         if (isVipUser) {
             badge.className = 'vip-badge';
@@ -401,7 +493,7 @@ async function loadUserData() {
             userLimitLeft = 25 + userBonusCount - data.used_today;
             document.getElementById('limit-text').textContent = Math.max(0, userLimitLeft) + ' / ' + (25 + userBonusCount);
         }
-        
+
         document.getElementById('user-ref-count').textContent = `${data.ref_count} чел. (+${userBonusCount} бон.)`;
         document.getElementById('ref-link-input').value = `https://t.me/FishkaPromt_bot?start=ref_${currentUserId}`;
     } catch(e) {}
@@ -413,12 +505,12 @@ function switchTab(tab) {
     document.getElementById('tab-gallery').style.display = tab === 'gallery' ? 'block' : 'none';
     document.getElementById('tab-profile').style.display = tab === 'profile' ? 'block' : 'none';
     document.getElementById('tab-admin').style.display = tab === 'admin' ? 'block' : 'none';
-    
+
     document.getElementById('nav-gen').classList.toggle('active', tab === 'generator');
     document.getElementById('nav-gal').classList.toggle('active', tab === 'gallery');
     document.getElementById('nav-prof').classList.toggle('active', tab === 'profile');
     document.getElementById('nav-adm').classList.toggle('active', tab === 'admin');
-    
+
     if (tab === 'gallery') loadGallery();
     if (tab === 'admin') loadAdminStats();
 }
@@ -454,14 +546,14 @@ async function enhancePrompt() {
         const res = await fetch('/api/enhance', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ 
-                prompt: prompt, 
-                style: stylesMap[selectedStyle], 
+            body: JSON.stringify({
+                prompt: prompt,
+                style: stylesMap[selectedStyle],
                 goal: document.getElementById('goal').value,
                 user_id: currentUserId
             })
         });
-        
+
         const data = await res.json();
         if (data.prompt) {
             document.getElementById('result-text').textContent = data.prompt;
@@ -490,7 +582,7 @@ async function shareResult() {
     await fetch('/api/gallery', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ prompt: text })
+        body: JSON.stringify({ prompt: text, user_id: currentUserId })
     });
     toast("Published");
 }
@@ -504,22 +596,25 @@ async function loadGallery() {
             grid.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Gallery is empty</div>';
             return;
         }
-        grid.innerHTML = data.items.map(item => `
+        grid.innerHTML = data.items.map((item, idx) => `
             <div class="gallery-card">
-                <div class="gallery-text">${item.prompt}</div>
+                <div class="gallery-text">${escapeHtml(item.prompt)}</div>
                 <div class="gallery-meta">
-                    <span>${item.date}</span>
-                    <button class="gallery-btn" onclick="copyFromGallery('${item.prompt.replace(/'/g, "\\'")}')">Use</button>
+                    <span>${escapeHtml(item.date)}</span>
+                    <button class="gallery-btn" onclick="copyFromGalleryIndex(${idx})">Use</button>
                 </div>
             </div>
         `).join('');
+        window._galleryItems = data.items;
     } catch(e) {
         grid.innerHTML = '<div style="color:var(--text-muted); font-size:13px;">Error loading</div>';
     }
 }
 
-function copyFromGallery(text) {
-    document.getElementById('prompt').value = text;
+function copyFromGalleryIndex(idx) {
+    const item = window._galleryItems?.[idx];
+    if (!item) return;
+    document.getElementById('prompt').value = item.prompt;
     switchTab('generator');
     toast("Moved to editor");
 }
@@ -530,9 +625,29 @@ function copyRefLink() {
     toast("Реф-ссылка скопирована!");
 }
 
-function buyVipStars() {
-    tg?.sendData(JSON.stringify({ action: "buy_vip" }));
-    toast("Запрос на покупку отправлен в бот!");
+async function buyVipStars() {
+    try {
+        const res = await fetch('/api/buy_vip', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_id: currentUserId })
+        });
+        const data = await res.json();
+        if (data.invoice_url && tg?.openInvoice) {
+            tg.openInvoice(data.invoice_url, function(status) {
+                if (status === 'paid') {
+                    toast("VIP статус активирован!");
+                    loadUserData();
+                }
+            });
+        } else if (data.sent_to_bot) {
+            toast("Счет на оплату отправлен в чат с ботом!");
+        } else {
+            toast(data.error || "Ошибка создания счета");
+        }
+    } catch(e) {
+        toast("Ошибка подключения");
+    }
 }
 
 function getRandomIdea() {
@@ -546,6 +661,28 @@ function getRandomIdea() {
 }
 
 /* ADMIN FUNCTIONS */
+function handlePhotoSelect(input) {
+    const file = input.files && input.files[0];
+    if (!file) {
+        clearBroadcastPhoto();
+        return;
+    }
+    document.getElementById('broadcast-file-name').textContent = file.name;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        document.getElementById('broadcast-preview-img').src = e.target.result;
+        document.getElementById('broadcast-preview-wrap').style.display = 'block';
+    };
+    reader.readAsDataURL(file);
+}
+
+function clearBroadcastPhoto() {
+    document.getElementById('broadcast-photo').value = '';
+    document.getElementById('broadcast-file-name').textContent = 'Фото не выбрано';
+    document.getElementById('broadcast-preview-wrap').style.display = 'none';
+    document.getElementById('broadcast-preview-img').src = '';
+}
+
 async function loadAdminStats() {
     try {
         const res = await fetch('/api/admin/stats', {
@@ -558,6 +695,21 @@ async function loadAdminStats() {
             document.getElementById('adm-stat-users').textContent = data.users;
             document.getElementById('adm-stat-gens').textContent = data.generations;
             document.getElementById('adm-stat-stars').textContent = data.stars + ' ⭐';
+        }
+        const logsEl = document.getElementById('admin-logs-list');
+        if (data.logs && data.logs.length > 0) {
+            logsEl.innerHTML = data.logs.map(log => `
+                <div class="log-item">
+                    <div class="log-head">
+                        <span class="log-type">${escapeHtml(log.type)}</span>
+                        <span>ID: ${escapeHtml(log.user_id)} • ${escapeHtml(log.time)}</span>
+                    </div>
+                    <div class="log-title">${escapeHtml(log.title)}</div>
+                    ${log.details ? `<div class="log-details">${escapeHtml(log.details)}</div>` : ''}
+                </div>
+            `).join('');
+        } else {
+            logsEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Логов пока нет...</div>';
         }
     } catch(e) {
         toast("Ошибка загрузки статистики");
@@ -572,6 +724,7 @@ async function adminSetBanner() {
         body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, banner: banner })
     });
     toast("Баннер обновлен!");
+    loadUserData();
 }
 
 async function adminGrantVip() {
@@ -583,6 +736,7 @@ async function adminGrantVip() {
         body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, target_id: uid })
     });
     toast("VIP выдан пользователю " + uid);
+    loadAdminStats();
 }
 
 async function adminClearGallery() {
@@ -593,20 +747,51 @@ async function adminClearGallery() {
         body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID })
     });
     toast("Галерея очищена");
+    loadAdminStats();
 }
 
 async function adminBroadcast() {
     const txt = document.getElementById('broadcast-msg').value.trim();
-    if (!txt) return toast("Введите текст");
-    const res = await fetch('/api/admin/broadcast', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, text: txt })
-    });
-    const data = await res.json();
-    if (data.success) {
-        toast("Рассылка отправлена (" + data.sent + " чел)");
-        document.getElementById('broadcast-msg').value = '';
+    const photoInput = document.getElementById('broadcast-photo');
+    const photoFile = photoInput.files && photoInput.files[0];
+    const photoUrl = document.getElementById('broadcast-photo-url').value.trim();
+
+    if (!txt && !photoFile && !photoUrl) {
+        return toast("Введите текст или прикрепите фото");
+    }
+
+    const btn = document.getElementById('btn-broadcast');
+    btn.disabled = true;
+    btn.textContent = "Отправка...";
+
+    try {
+        const formData = new FormData();
+        formData.append('admin_id', currentUserId || ADMIN_ID);
+        formData.append('text', txt);
+        formData.append('photo_url', photoUrl);
+        if (photoFile) {
+            formData.append('photo', photoFile);
+        }
+
+        const res = await fetch('/api/admin/broadcast', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (data.success) {
+            toast(`Рассылка отправлена (${data.sent} чел.)`);
+            document.getElementById('broadcast-msg').value = '';
+            document.getElementById('broadcast-photo-url').value = '';
+            clearBroadcastPhoto();
+            loadAdminStats();
+        } else {
+            toast(data.error || "Ошибка рассылки");
+        }
+    } catch(e) {
+        toast("Ошибка отправки рассылки");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Отправить рассылку";
     }
 }
 
@@ -621,9 +806,11 @@ function toast(t) {
 </html>
 """
 
+
 @app.route("/")
-def index(): 
+def index():
     return render_template_string(HTML_TEMPLATE)
+
 
 @app.route("/api/user_info", methods=["GET"])
 def get_user_info():
@@ -634,49 +821,104 @@ def get_user_info():
         bonus_generations=u["bonus_generations"],
         ref_count=len(u["invited_refs"]),
         banner=GLOBAL_BANNER,
-        used_today=0
+        used_today=u["used_today"]
     )
+
 
 @app.route("/api/enhance", methods=["POST"])
 def enhance_prompt():
     data = request.get_json(silent=True) or {}
     idea = str(data.get("prompt", "")).strip()
     style = str(data.get("style", "cinematic")).strip()
-    user_id = data.get("user_id", 0)
-    
+    user_id = int(data.get("user_id") or 0)
+
     u = get_or_create_user(user_id)
-    if not idea: return jsonify(error="Empty idea"), 400
-    
+    if not idea:
+        return jsonify(error="Empty idea"), 400
+
+    daily_limit = 25 + u["bonus_generations"]
+    if not u["is_vip"] and u["used_today"] >= daily_limit:
+        return jsonify(error="Дневной лимит исчерпан. Пригласите друзей или купите VIP!"), 403
+
     system_prompt = f"You are an expert AI prompt engineer. Rewrite the user's idea into a highly detailed English prompt. Style: {style}. Return ONLY the final prompt, no explanations."
     encoded_system = urllib.parse.quote(system_prompt)
     encoded_idea = urllib.parse.quote(idea)
-    
+
     api_url = f"https://text.pollinations.ai/{encoded_idea}?model=openai&system={encoded_system}"
-    
+
     try:
         resp = requests.get(api_url, timeout=20)
         if resp.status_code == 200:
             enhanced = resp.text.strip().replace('"', '').replace("'", "")
             STATS["total_generations"] += 1
-            STATS["recent_logs"].insert(0, {"user": user_id, "prompt": enhanced[:50] + "..."})
-            if len(STATS["recent_logs"]) > 20: STATS["recent_logs"].pop()
+            u["used_today"] += 1
+            add_log("GEN", user_id, f"[{style}] Идея: {idea[:80]}", f"Промпт: {enhanced[:120]}")
             return jsonify(prompt=enhanced)
+        add_log("ERR", user_id, f"API Error {resp.status_code}", idea[:80])
         return jsonify(error=f"API Error: {resp.status_code}"), 502
     except Exception as e:
+        add_log("ERR", user_id, "Network Error", str(e)[:100])
         return jsonify(error=f"Network Error: {str(e)}"), 502
 
+
 @app.route("/api/gallery", methods=["GET"])
-def get_gallery(): 
+def get_gallery():
     return jsonify(items=PUBLIC_GALLERY)
+
 
 @app.route("/api/gallery", methods=["POST"])
 def add_gallery():
     data = request.get_json(silent=True) or {}
     prompt = str(data.get("prompt", "")).strip()
+    user_id = data.get("user_id", 0)
     if prompt:
         PUBLIC_GALLERY.insert(0, {"prompt": prompt, "date": datetime.now().strftime("%d.%m %H:%M")})
-        if len(PUBLIC_GALLERY) > MAX_GALLERY_SIZE: PUBLIC_GALLERY.pop()
+        if len(PUBLIC_GALLERY) > MAX_GALLERY_SIZE:
+            PUBLIC_GALLERY.pop()
+        add_log("GAL", user_id, "Публикация в галерею", prompt[:100])
     return jsonify(success=True)
+
+
+@app.route("/api/buy_vip", methods=["POST"])
+def api_buy_vip():
+    data = request.get_json(silent=True) or {}
+    user_id = int(data.get("user_id") or 0)
+    if not user_id:
+        return jsonify(error="Откройте приложение через Telegram"), 400
+
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{TOKEN}/createInvoiceLink",
+            json={
+                "title": "Fishka Studio VIP Access",
+                "description": "Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
+                "payload": f"fishka_vip_{user_id}",
+                "provider_token": "",
+                "currency": "XTR",
+                "prices": [{"label": "VIP Unlimited Access", "amount": 50}]
+            },
+            timeout=10
+        ).json()
+        if resp.get("ok") and resp.get("result"):
+            return jsonify(invoice_url=resp["result"])
+    except Exception:
+        pass
+
+    try:
+        prices = [LabeledPrice(label="VIP Unlimited Access", amount=50)]
+        bot.send_invoice(
+            user_id,
+            title="Fishka Studio VIP Access",
+            description="Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
+            invoice_payload=f"fishka_vip_{user_id}",
+            provider_token="",
+            currency="XTR",
+            prices=prices
+        )
+        return jsonify(sent_to_bot=True)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+
 
 # ADMIN ENDPOINTS
 @app.route("/api/admin/stats", methods=["POST"])
@@ -687,8 +929,10 @@ def admin_stats():
     return jsonify(
         users=len(USERS_DB),
         generations=STATS["total_generations"],
-        stars=STATS["total_stars_earned"]
+        stars=STATS["total_stars_earned"],
+        logs=STATS["recent_logs"]
     )
+
 
 @app.route("/api/admin/set_banner", methods=["POST"])
 def admin_set_banner():
@@ -697,7 +941,9 @@ def admin_set_banner():
     if int(data.get("admin_id", 0)) != ADMIN_ID:
         return jsonify(error="Access denied"), 403
     GLOBAL_BANNER = str(data.get("banner", "")).strip()
+    add_log("ADMIN", ADMIN_ID, "Обновлен баннер", GLOBAL_BANNER or "(удален)")
     return jsonify(success=True)
+
 
 @app.route("/api/admin/grant_vip", methods=["POST"])
 def admin_grant_vip():
@@ -707,7 +953,9 @@ def admin_grant_vip():
     target_id = int(data.get("target_id", 0))
     u = get_or_create_user(target_id)
     u["is_vip"] = True
+    add_log("VIP", target_id, "VIP выдан администратором")
     return jsonify(success=True)
+
 
 @app.route("/api/admin/clear_gallery", methods=["POST"])
 def admin_clear_gallery():
@@ -715,31 +963,72 @@ def admin_clear_gallery():
     if int(data.get("admin_id", 0)) != ADMIN_ID:
         return jsonify(error="Access denied"), 403
     PUBLIC_GALLERY.clear()
+    add_log("ADMIN", ADMIN_ID, "Галерея очищена")
     return jsonify(success=True)
+
 
 @app.route("/api/admin/broadcast", methods=["POST"])
 def admin_broadcast():
-    data = request.get_json(silent=True) or {}
-    if int(data.get("admin_id", 0)) != ADMIN_ID:
+    if request.content_type and "multipart/form-data" in request.content_type:
+        admin_id = int(request.form.get("admin_id", 0))
+        text = str(request.form.get("text", "")).strip()
+        photo_url = str(request.form.get("photo_url", "")).strip()
+        photo_file = request.files.get("photo")
+    else:
+        data = request.get_json(silent=True) or {}
+        admin_id = int(data.get("admin_id", 0))
+        text = str(data.get("text", "")).strip()
+        photo_url = str(data.get("photo_url", "")).strip()
+        photo_file = None
+
+    if admin_id != ADMIN_ID:
         return jsonify(error="Access denied"), 403
-    text = str(data.get("text", "")).strip()
+
+    photo_bytes = None
+    photo_name = "photo.jpg"
+    if photo_file and photo_file.filename:
+        photo_bytes = photo_file.read()
+        photo_name = photo_file.filename
+
+    if not text and not photo_bytes and not photo_url:
+        return jsonify(error="Пустая рассылка"), 400
+
+    formatted_html = f"<b>📢 Сообщение от администрации:</b>\n\n{html.escape(text)}" if text else None
+
     sent = 0
-    for uid in USERS_DB:
+    failed = 0
+    for uid in list(USERS_DB.keys()):
         try:
-            bot.send_message(uid, f"📢 **Сообщение от администрации:**\n\n{text}", parse_mode="Markdown")
+            if photo_bytes:
+                bio = io.BytesIO(photo_bytes)
+                bio.name = photo_name
+                bot.send_photo(uid, bio, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
+            elif photo_url:
+                bot.send_photo(uid, photo_url, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
+            else:
+                bot.send_message(uid, formatted_html, parse_mode="HTML")
             sent += 1
         except Exception:
-            pass
-    return jsonify(success=True, sent=sent)
+            failed += 1
+
+    add_log(
+        "BCAST",
+        ADMIN_ID,
+        f"Рассылка: отправлено {sent}, ошибок {failed}",
+        f"Фото: {'да' if (photo_bytes or photo_url) else 'нет'} | Текст: {text[:60]}"
+    )
+    return jsonify(success=True, sent=sent, failed=failed)
+
 
 # TELEGRAM BOT HANDLERS & STARS PAYMENT
 @bot.message_handler(commands=["start"])
 def send_welcome(message):
     uid = message.from_user.id
     user = get_or_create_user(uid)
-    
+
     # Реферальная система
     args = message.text.split()
+    ref_info = ""
     if len(args) > 1 and args[1].startswith("ref_"):
         try:
             ref_id = int(args[1].replace("ref_", ""))
@@ -748,14 +1037,26 @@ def send_welcome(message):
                 referrer = get_or_create_user(ref_id)
                 referrer["invited_refs"].append(uid)
                 referrer["bonus_generations"] += 5
-                bot.send_message(ref_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь!\nВам начислено **+5 бонусных генераций**!", parse_mode="Markdown")
+                ref_info = f" (по реф-ссылке {ref_id})"
+                bot.send_message(
+                    ref_id,
+                    "🎉 По вашей ссылке зарегистрировался новый пользователь!\nВам начислено **+5 бонусных генераций**!",
+                    parse_mode="Markdown"
+                )
         except Exception:
             pass
 
+    add_log("START", uid, f"Запуск бота @{message.from_user.username or 'без_ника'}{ref_info}")
+
     markup = InlineKeyboardMarkup()
     markup.add(InlineKeyboardButton("Open Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
-    markup.add(InlineKeyboardButton("⭐ Купить VIP (50 Stars)", callback_data="buy_vip"))
-    bot.send_message(message.chat.id, f"👋 Добро пожаловать в **Fishka Studio**!\n\nВаш ID: `{uid}`", reply_markup=markup, parse_mode="Markdown")
+    bot.send_message(
+        message.chat.id,
+        f"👋 Добро пожаловать в **Fishka Studio**!\n\nВаш ID: `{uid}`",
+        reply_markup=markup,
+        parse_mode="Markdown"
+    )
+
 
 @bot.callback_query_handler(func=lambda call: call.data == "buy_vip")
 def send_vip_invoice(call):
@@ -765,14 +1066,16 @@ def send_vip_invoice(call):
         title="Fishka Studio VIP Access",
         description="Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
         invoice_payload="fishka_vip_payload",
-        provider_token="", # Для Telegram Stars оставляется пустым
+        provider_token="",
         currency="XTR",
         prices=prices
     )
 
+
 @bot.pre_checkout_query_handler(func=lambda query: True)
 def process_pre_checkout(pre_checkout_query: PreCheckoutQuery):
     bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
+
 
 @bot.message_handler(content_types=['successful_payment'])
 def process_successful_payment(message):
@@ -780,33 +1083,43 @@ def process_successful_payment(message):
     u = get_or_create_user(uid)
     u["is_vip"] = True
     STATS["total_stars_earned"] += 50
-    bot.send_message(message.chat.id, "🎉 Поздравляем! Вам успешно активирован **VIP доступ** с безлимитными генерациями!", parse_mode="Markdown")
+    add_log("VIP", uid, "Оплатил VIP за 50 Stars ⭐")
+    bot.send_message(
+        message.chat.id,
+        "🎉 Поздравляем! Вам успешно активирован **VIP доступ** с безлимитными генерациями!",
+        parse_mode="Markdown"
+    )
+
 
 @bot.message_handler(commands=["admin"])
 def admin_command(message):
     if message.from_user.id != ADMIN_ID:
         bot.send_message(message.chat.id, "⛔ Доступ запрещен!")
         return
-    
+
     markup = InlineKeyboardMarkup()
     markup.add(InlineKeyboardButton("📊 Статистика", callback_data="admin_stats"))
     markup.add(InlineKeyboardButton("🚀 Открыть WebApp (Админ)", web_app=WebAppInfo(url=f"{PUBLIC_URL}?admin=1")))
     bot.send_message(message.chat.id, "👑 **Панель Администратора**\nВыберите действие:", reply_markup=markup, parse_mode="Markdown")
+
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("admin_"))
 def admin_callback(call):
     if call.from_user.id != ADMIN_ID:
         bot.answer_callback_query(call.id, "⛔ Отказано в доступе", show_alert=True)
         return
-    
+
     if call.data == "admin_stats":
-        msg = f"📊 **Статистика Fishka Studio**\n\n" \
-              f"👥 Пользователей: {len(USERS_DB)}\n" \
-              f"⚡ Всего генераций: {STATS['total_generations']}\n" \
-              f"⭐ Заработано звезд: {STATS['total_stars_earned']} XTR\n" \
-              f"🖼 Элементов в галерее: {len(PUBLIC_GALLERY)}"
+        msg = (
+            f"📊 **Статистика Fishka Studio**\n\n"
+            f"👥 Пользователей: {len(USERS_DB)}\n"
+            f"⚡ Всего генераций: {STATS['total_generations']}\n"
+            f"⭐ Заработано звезд: {STATS['total_stars_earned']} XTR\n"
+            f"🖼 Элементов в галерее: {len(PUBLIC_GALLERY)}"
+        )
         bot.send_message(call.message.chat.id, msg, parse_mode="Markdown")
         bot.answer_callback_query(call.id)
+
 
 def run_bot():
     while True:
@@ -815,6 +1128,7 @@ def run_bot():
         except Exception as e:
             logging.error(f"Polling error: {e}")
             time.sleep(3)
+
 
 if __name__ == "__main__":
     threading.Thread(target=run_bot, daemon=True).start()
