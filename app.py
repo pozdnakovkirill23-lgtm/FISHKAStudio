@@ -489,7 +489,7 @@ def send_welcome(message):
     markup.add(InlineKeyboardButton("🚀 Открыть Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать в Fishka Studio ✨\Бесплатный Промт-Генератор для изображений !
+        "Добро пожаловать в Fishka Studio ✨n\Бесплатный Промт-Генератор для изображений !"
         reply_markup=markup,
     )
 
