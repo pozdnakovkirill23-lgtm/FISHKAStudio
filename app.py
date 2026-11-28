@@ -125,7 +125,7 @@ textarea:focus { border-color: #8b5cf6; }
             <div class="logo">✦</div>
             <div><strong>Fishka Studio</strong><small>AI Prompt Lab</small></div>
         </div>
-        <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">🌙</button>
+        <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">Тёмная тема</button>
     </header>
 
     <!-- ВКЛАДКА 1: ГЕНЕРАТОР -->
@@ -169,8 +169,8 @@ textarea:focus { border-color: #8b5cf6; }
         <div class="panel" id="result-panel" style="display:none;">
             <div class="section-head"><b>03 / Результат</b></div>
             <textarea id="result-text" style="min-height:140px;" readonly></textarea>
-            <button class="primary" onclick="copyResult()">📋 Скопировать промт</button>
-            <button class="secondary" onclick="shareResult()">📤 Опубликовать в Галерею</button>
+            <button class="primary" onclick="copyResult()"> Скопировать промт</button>
+            <button class="secondary" onclick="shareResult()"> Опубликовать в Галерею</button>
         </div>
     </div>
 
@@ -207,12 +207,12 @@ function toggleTheme() {
     const body = document.body;
     const isDark = body.getAttribute('data-theme') === 'dark';
     body.setAttribute('data-theme', isDark ? 'light' : 'dark');
-    document.getElementById('theme-toggle').textContent = isDark ? '☀️' : '🌙';
+    document.getElementById('theme-toggle').textContent = isDark ? 'Светлая тема' : 'Темная тема';
     localStorage.setItem('theme', isDark ? 'light' : 'dark');
 }
 if (localStorage.getItem('theme') === 'light') {
     document.body.setAttribute('data-theme', 'light');
-    document.getElementById('theme-toggle').textContent = '☀️';
+    document.getElementById('theme-toggle').textContent = 'Светлая тема';
 }
 
 // --- ЛИМИТЫ (25 в день) ---
@@ -312,7 +312,7 @@ async function enhancePrompt() {
             localStorage.setItem('fishka_limit', JSON.stringify(limitData));
             updateLimitUI();
             
-            toast("Промт готов! ✨");
+            toast("Промт готов! ");
         } else {
             toast("Ошибка: " + (data.error || "Неизвестно"));
         }
@@ -339,7 +339,7 @@ async function shareResult() {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({ prompt: text })
         });
-        toast("Добавлено в галерею! 🌍");
+        toast("Добавлено в галерею! ");
     } catch (e) {
         toast("Не удалось добавить в галерею");
     }
@@ -489,7 +489,7 @@ def send_welcome(message):
     markup.add(InlineKeyboardButton("🚀 Открыть Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать в Fishka Studio ✨\nБесплатный Промт-генератор!",
+        "Добро пожаловать в Fishka Studio \nБесплатный Промт-генератор!",
         reply_markup=markup,
     )
 
