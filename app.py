@@ -1,5 +1,5 @@
 """
-FISHKA STUDIO — Professional AI Prompt Engine
+FISHKA STUDIO — Winter Edition Engine (Parallax Snow, Music, Dual Prompt & Promo System)
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
 """
@@ -87,16 +87,14 @@ HTML_TEMPLATE = r"""
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root {
-    --bg-dark: #090D16;
-    --bg-panel: rgba(17, 23, 38, 0.75);
-    --bg-panel-hover: rgba(25, 34, 56, 0.85);
+    --bg-dark: #070B14;
+    --bg-panel: rgba(16, 24, 42, 0.75);
     --border-color: rgba(212, 175, 55, 0.15);
     --border-glow: rgba(212, 175, 55, 0.4);
     --text-main: #F1F5F9;
     --text-muted: #64748B;
     --gold: #D4AF37;
     --gold-bright: #F59E0B;
-    --accent: #2563EB;
     --danger: #DC2626;
 }
 * { box-sizing: border-box; }
@@ -107,12 +105,16 @@ body {
     overflow-x: hidden; position: relative;
 }
 
-/* PARALLAX LAYER */
-.parallax-bg {
+/* PARALLAX SNOW & AMBIENT BG */
+#snow-canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 0; opacity: 0.75;
+}
+.parallax-ambient {
     position: fixed; inset: -40px;
     background: 
-        radial-gradient(circle at calc(50% + var(--px, 0px)) calc(20% + var(--py, 0px)), rgba(212, 175, 55, 0.08) 0%, transparent 45%),
-        radial-gradient(circle at calc(80% - var(--px, 0px)) calc(80% - var(--py, 0px)), rgba(37, 99, 235, 0.08) 0%, transparent 50%);
+        radial-gradient(circle at calc(30% + var(--px, 0px)) calc(20% + var(--py, 0px)), rgba(212, 175, 55, 0.07) 0%, transparent 45%),
+        radial-gradient(circle at calc(70% - var(--px, 0px)) calc(80% - var(--py, 0px)), rgba(30, 58, 138, 0.15) 0%, transparent 50%);
     pointer-events: none; z-index: -1; transition: transform 0.1s ease-out;
 }
 
@@ -136,13 +138,19 @@ body {
 .logo-text h1 { margin: 0; font-size: 17px; font-weight: 700; font-family: 'Playfair Display', serif; letter-spacing: 0.5px; }
 .logo-text span { font-size: 9px; color: var(--gold); text-transform: uppercase; letter-spacing: 2.5px; font-weight: 600; }
 
+.header-btn {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; padding: 6px 12px; font-size: 11px; font-weight: 600;
+    color: var(--text-main); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 6px;
+}
+.header-btn.active { border-color: var(--gold); color: var(--gold); background: rgba(212, 175, 55, 0.1); }
+
 /* USER STATUS CARD */
 .user-status-card {
     background: var(--bg-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
     padding: 16px 20px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
-    animation: fadeInUp 0.5s ease forwards;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3); animation: fadeInUp 0.5s ease forwards;
 }
 .vip-badge {
     font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;
@@ -159,8 +167,7 @@ body {
     background: var(--bg-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
     padding: 20px; margin-bottom: 16px; position: relative; overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.3);
-    animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.3); animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .panel::before {
     content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
@@ -238,7 +245,7 @@ select { appearance: none; cursor: pointer; }
 
 /* DYNAMIC NAV BAR WITH SLIDER */
 .nav-wrap {
-    position: fixed; bottom: 0; left: 0; right: 0; background: rgba(9, 13, 22, 0.92);
+    position: fixed; bottom: 0; left: 0; right: 0; background: rgba(7, 11, 20, 0.92);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
     border-top: 1px solid rgba(255,255,255,0.08); z-index: 100; padding-bottom: env(safe-area-inset-bottom);
 }
@@ -276,14 +283,14 @@ select { appearance: none; cursor: pointer; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-/* SVG ICONS */
 .icon { width: 16px; height: 16px; fill: currentColor; vertical-align: middle; }
 .hidden { display: none !important; }
 </style>
 </head>
 <body data-theme="dark">
 
-<div class="parallax-bg" id="parallax"></div>
+<div class="parallax-ambient" id="parallax"></div>
+<canvas id="snow-canvas"></canvas>
 
 <div class="app">
     <!-- HEADER -->
@@ -292,10 +299,16 @@ select { appearance: none; cursor: pointer; }
             <div class="logo-mark">F</div>
             <div class="logo-text">
                 <h1>FISHKA STUDIO</h1>
-                <span>PROMPT ENGINE</span>
+                <span>WINTER ENGINE</span>
             </div>
         </div>
-        <div id="ban-indicator" class="hidden" style="font-size:10px; font-weight:700; color:var(--danger); border:1px solid var(--danger); padding:4px 8px; border-radius:6px;">BANNED</div>
+        <div style="display:flex; gap:8px;">
+            <button class="header-btn" id="music-btn" onclick="toggleMusic()">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                <span>MUSIC</span>
+            </button>
+            <div id="ban-indicator" class="hidden" style="font-size:10px; font-weight:700; color:var(--danger); border:1px solid var(--danger); padding:4px 8px; border-radius:6px;">BANNED</div>
+        </div>
     </header>
 
     <!-- STATUS CARD -->
@@ -347,7 +360,7 @@ select { appearance: none; cursor: pointer; }
             </div>
         </div>
 
-        <!-- IMAGE TO PROMPT (REVERSE PROMPT) -->
+        <!-- IMAGE TO PROMPT -->
         <div class="panel">
             <div class="section-head"><h2>Image to Prompt</h2></div>
             <p style="font-size:12px; color:var(--text-muted); margin-top:0;">Upload an image to reverse engineer its prompt details.</p>
@@ -423,7 +436,7 @@ select { appearance: none; cursor: pointer; }
         </div>
     </div>
 
-    <!-- TAB 4: ADMIN CONTROL (ID 5339449228) -->
+    <!-- TAB 4: ADMIN CONTROL (ID 5339449228 ONLY) -->
     <div id="tab-admin" class="hidden">
         <div class="panel">
             <div class="section-head">
@@ -450,7 +463,7 @@ select { appearance: none; cursor: pointer; }
             <button class="btn-danger" onclick="adminClearGallery()">Clear Public Gallery</button>
         </div>
 
-        <!-- PROMO CODE CREATOR -->
+        <!-- PROMO CREATOR -->
         <div class="panel">
             <div class="section-head"><h2>Create Promo Code</h2></div>
             <input type="text" id="adm-promo-code" placeholder="PROMO CODE NAME" style="margin-bottom:10px; text-transform:uppercase;">
@@ -463,7 +476,7 @@ select { appearance: none; cursor: pointer; }
             <button class="btn-primary" onclick="adminCreatePromo()">Create Promo Code</button>
         </div>
 
-        <!-- BAN / UNBAN SYSTEM -->
+        <!-- BAN SYSTEM -->
         <div class="panel">
             <div class="section-head"><h2>User Ban System</h2></div>
             <input type="text" id="adm-ban-id" placeholder="Telegram User ID" style="margin-bottom:10px;">
@@ -496,7 +509,7 @@ select { appearance: none; cursor: pointer; }
     </div>
 </div>
 
-<!-- DYNAMIC BOTTOM NAV -->
+<!-- DYNAMIC NAV BAR -->
 <div class="nav-wrap">
     <div class="nav">
         <div class="nav-slider" id="nav-slider"></div>
@@ -516,20 +529,87 @@ tg?.ready(); tg?.expand();
 const ADMIN_ID = 5339449228;
 const currentUserId = tg?.initDataUnsafe?.user?.id || 0;
 
-// Admin Access Control
 if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').classList.remove('hidden');
 }
 
-// Parallax Movement Effect
+/* PARALLAX & SNOW CANVAS */
+let mouseX = 0, mouseY = 0;
 window.addEventListener('mousemove', (e) => {
-    const px = (e.clientX / window.innerWidth - 0.5) * 30;
-    const py = (e.clientY / window.innerHeight - 0.5) * 30;
-    document.getElementById('parallax').style.setProperty('--px', px + 'px');
-    document.getElementById('parallax').style.setProperty('--py', py + 'px');
+    mouseX = (e.clientX / window.innerWidth - 0.5) * 35;
+    mouseY = (e.clientY / window.innerHeight - 0.5) * 35;
+    document.getElementById('parallax').style.setProperty('--px', mouseX + 'px');
+    document.getElementById('parallax').style.setProperty('--py', mouseY + 'px');
 });
 
-// Dynamic Nav Slider Position
+const canvas = document.getElementById('snow-canvas');
+const ctx = canvas.getContext('2d');
+let flakes = [];
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+resizeCanvas(); window.addEventListener('resize', resizeCanvas);
+
+function initFlakes() {
+    flakes = [];
+    for (let i = 0; i < 65; i++) {
+        flakes.push({
+            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+            r: Math.random() * 1.8 + 0.5, s: Math.random() * 0.6 + 0.3,
+            drift: Math.random() * 0.4 - 0.2, opacity: Math.random() * 0.6 + 0.3
+        });
+    }
+}
+initFlakes();
+
+function drawSnow() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const offsetX = mouseX * 0.05;
+    flakes.forEach(f => {
+        ctx.beginPath(); ctx.arc(f.x + offsetX, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${f.opacity})`; ctx.fill();
+        f.y += f.s; f.x += f.drift;
+        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
+    });
+    requestAnimationFrame(drawSnow);
+}
+drawSnow();
+
+/* MUSIC PLAYER (Silent Night Melody Web Audio API) */
+let audioCtx = null, musicInterval = null, musicPlaying = false;
+const melody = [
+    [329.63,0.4],[329.63,0.4],[329.63,0.8],
+    [329.63,0.4],[329.63,0.4],[329.63,0.8],
+    [329.63,0.4],[392.00,0.4],[261.63,0.5],[293.66,0.4],[329.63,0.9]
+];
+function playNote(freq, dur, time) {
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.type = 'sine'; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, time); gain.gain.linearRampToValueAtTime(0.03, time + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + dur - 0.05);
+    osc.connect(gain); gain.connect(audioCtx.destination); osc.start(time); osc.stop(time + dur);
+}
+function startMusic() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    musicPlaying = true;
+    document.getElementById('music-btn').classList.add('active');
+    const loop = () => {
+        if (!musicPlaying) return;
+        let t = audioCtx.currentTime + 0.1;
+        melody.forEach(([f,d]) => { playNote(f,d,t); t += d; });
+        musicInterval = setTimeout(loop, (t - audioCtx.currentTime + 3) * 1000);
+    };
+    loop();
+}
+function toggleMusic() {
+    if (musicPlaying) {
+        musicPlaying = false; clearTimeout(musicInterval);
+        document.getElementById('music-btn').classList.remove('active');
+    } else {
+        startMusic();
+    }
+}
+
+/* DYNAMIC NAV SLIDER */
 function updateNavSlider(index) {
     const items = document.querySelectorAll('.nav-item:not(.hidden)');
     const activeItem = items[index] || items[0];
@@ -557,7 +637,6 @@ function switchTab(t, idx) {
     if(t==='admin') loadAdminStats();
 }
 
-// Style & Ratio Selectors
 let selectedStyle = "cinematic";
 let selectedRatio = "1:1";
 
@@ -573,42 +652,32 @@ document.querySelectorAll("#ratios .chip").forEach(c => c.onclick = () => {
     selectedRatio = c.dataset.ratio;
 });
 
-// Speech Recognition (Microphone)
+// Voice Input
 let recognition = null;
 function toggleVoiceInput() {
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-        return toast("Speech recognition not supported on this device");
+        return toast("Speech recognition not supported");
     }
     const btn = document.getElementById('mic-btn');
     if (recognition) {
-        recognition.stop();
-        recognition = null;
-        btn.classList.remove('active');
-        return toast("Voice input stopped");
+        recognition.stop(); recognition = null;
+        btn.classList.remove('active'); return toast("Voice input stopped");
     }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     recognition = new SpeechRec();
-    recognition.lang = 'ru-RU';
-    recognition.interimResults = false;
-    btn.classList.add('active');
-    toast("Listening...");
+    recognition.lang = 'ru-RU'; recognition.interimResults = false;
+    btn.classList.add('active'); toast("Listening...");
 
     recognition.onresult = (e) => {
         const text = e.results[0][0].transcript;
         document.getElementById('prompt').value += (document.getElementById('prompt').value ? ' ' : '') + text;
-        btn.classList.remove('active');
-        recognition = null;
-        toast("Voice captured");
+        btn.classList.remove('active'); recognition = null; toast("Voice captured");
     };
-
     recognition.onerror = () => {
-        btn.classList.remove('active');
-        recognition = null;
-        toast("Voice recognition error");
+        btn.classList.remove('active'); recognition = null; toast("Voice error");
     };
 }
 
-// API Calls
 async function loadUserData() {
     try {
         const r = await fetch(`/api/user_info?user_id=${currentUserId}`);
@@ -622,12 +691,10 @@ async function loadUserData() {
 
         const b = document.getElementById('user-status-badge');
         if (d.is_vip) {
-            b.className = 'vip-badge';
-            b.textContent = 'VIP UNLIMITED';
+            b.className = 'vip-badge'; b.textContent = 'VIP UNLIMITED';
             document.getElementById('limit-text').textContent = '∞';
         } else {
-            b.className = 'regular-badge';
-            b.textContent = 'Standard';
+            b.className = 'regular-badge'; b.textContent = 'Standard';
             document.getElementById('limit-text').textContent = Math.max(0, 25 + d.bonus_generations - d.used_today) + ' / ' + (25 + d.bonus_generations);
         }
 
@@ -658,8 +725,7 @@ async function enhancePrompt() {
             document.getElementById('result-text-en').textContent = d.prompt_en;
             document.getElementById('result-text-ru').textContent = d.prompt_ru;
             document.getElementById('result-panel').classList.remove('hidden');
-            loadUserData();
-            toast("Dual Prompt Generated");
+            loadUserData(); toast("Dual Prompt Generated");
         } else {
             toast(d.error || "Generation limit reached");
         }
@@ -712,7 +778,7 @@ async function shareResult() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ prompt: p, user_id: currentUserId })
     });
-    toast("Published to Public Gallery");
+    toast("Published to Gallery");
 }
 
 async function redeemPromo() {
@@ -725,9 +791,7 @@ async function redeemPromo() {
     });
     const d = await r.json();
     if(d.success) {
-        toast(d.message);
-        document.getElementById('promo-input').value = '';
-        loadUserData();
+        toast(d.message); document.getElementById('promo-input').value = ''; loadUserData();
     } else {
         toast(d.error || "Invalid promo code");
     }
@@ -851,8 +915,7 @@ async function adminClearGallery() {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID })
     });
-    toast("Gallery Cleared");
-    loadAdminStats();
+    toast("Gallery Cleared"); loadAdminStats();
 }
 
 async function adminBroadcast() {
