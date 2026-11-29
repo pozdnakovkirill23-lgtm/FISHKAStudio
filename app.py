@@ -1,6 +1,5 @@
 """
-FISHKA STUDIO — Christmas Premium Edition 🎄
-Telegram Mini App with Admin Logs, Photo Broadcast, Stars Monetization & Referral System
+FISHKA STUDIO — Professional AI Prompt Engine
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
 """
@@ -11,6 +10,7 @@ import time
 import threading
 import logging
 import urllib.parse
+import json
 import requests
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template_string
@@ -21,23 +21,27 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
 PUBLIC_URL = "https://fishkastudio.onrender.com"
 ADMIN_ID = 5339449228
-VIP_PRICE_STARS = 10  # ⭐ Цена VIP
+VIP_PRICE_STARS = 10
 
 logging.basicConfig(level=logging.INFO)
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
+# DATA STORES
 PUBLIC_GALLERY = []
 MAX_GALLERY_SIZE = 100
 GLOBAL_BANNER = ""
-
+BANNED_USERS = set()
+PROMO_CODES = {}
 USERS_DB = {}
+
 STATS = {
     "total_generations": 0,
     "total_stars_earned": 0,
     "recent_logs": []
 }
 MAX_LOGS = 50
+
 
 def add_log(log_type, user_id, title, details=""):
     STATS["recent_logs"].insert(0, {
@@ -50,6 +54,7 @@ def add_log(log_type, user_id, title, details=""):
     if len(STATS["recent_logs"]) > MAX_LOGS:
         STATS["recent_logs"].pop()
 
+
 def get_or_create_user(user_id):
     user_id = int(user_id)
     today = datetime.now().strftime("%Y-%m-%d")
@@ -61,6 +66,7 @@ def get_or_create_user(user_id):
             "last_gen_date": today,
             "invited_refs": [],
             "referrer_id": None,
+            "used_promos": [],
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M")
         }
     else:
@@ -78,20 +84,20 @@ HTML_TEMPLATE = r"""
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Fishka Studio</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root {
-    --bg-dark: #070B14;
-    --bg-panel: rgba(20, 27, 45, 0.7);
-    --bg-panel-hover: rgba(30, 40, 65, 0.8);
-    --border-color: rgba(255, 215, 0, 0.15);
-    --border-glow: rgba(255, 215, 0, 0.4);
-    --text-main: #F8FAFC;
-    --text-muted: #94A3B8;
-    --gold: #E6C27A;
-    --gold-bright: #FDE047;
-    --red: #991B1B;
-    --red-bright: #DC2626;
+    --bg-dark: #090D16;
+    --bg-panel: rgba(17, 23, 38, 0.75);
+    --bg-panel-hover: rgba(25, 34, 56, 0.85);
+    --border-color: rgba(212, 175, 55, 0.15);
+    --border-glow: rgba(212, 175, 55, 0.4);
+    --text-main: #F1F5F9;
+    --text-muted: #64748B;
+    --gold: #D4AF37;
+    --gold-bright: #F59E0B;
+    --accent: #2563EB;
+    --danger: #DC2626;
 }
 * { box-sizing: border-box; }
 body {
@@ -100,485 +106,404 @@ body {
     min-height: 100vh; padding: 20px 16px 100px;
     overflow-x: hidden; position: relative;
 }
-/* Ambient Background Lighting */
-body::before {
-    content: ''; position: fixed; inset: 0;
+
+/* PARALLAX LAYER */
+.parallax-bg {
+    position: fixed; inset: -40px;
     background: 
-        radial-gradient(circle at 10% 10%, rgba(230, 194, 122, 0.08) 0%, transparent 40%),
-        radial-gradient(circle at 90% 80%, rgba(153, 27, 27, 0.12) 0%, transparent 50%);
-    z-index: -1; pointer-events: none;
+        radial-gradient(circle at calc(50% + var(--px, 0px)) calc(20% + var(--py, 0px)), rgba(212, 175, 55, 0.08) 0%, transparent 45%),
+        radial-gradient(circle at calc(80% - var(--px, 0px)) calc(80% - var(--py, 0px)), rgba(37, 99, 235, 0.08) 0%, transparent 50%);
+    pointer-events: none; z-index: -1; transition: transform 0.1s ease-out;
 }
 
-/* ================= PREMIUM INTRO SCREEN ================= */
-#intro-screen {
-    position: fixed; inset: 0; z-index: 9999;
-    background: #03050A;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    overflow: hidden;
-    transition: opacity 1.5s cubic-bezier(0.4, 0, 0.2, 1), visibility 1.5s;
-}
-#intro-screen.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
-
-/* Deep Space & Nebula */
-.intro-nebula {
-    position: absolute; inset: 0;
-    background: 
-        radial-gradient(ellipse at 20% 30%, rgba(46, 58, 110, 0.4) 0%, transparent 50%),
-        radial-gradient(ellipse at 80% 70%, rgba(110, 38, 50, 0.3) 0%, transparent 50%);
-    filter: blur(40px);
-    animation: nebulaPulse 10s infinite alternate;
-}
-@keyframes nebulaPulse { 0% { opacity: 0.7; } 100% { opacity: 1; } }
-
-/* Realistic Moon */
-.intro-moon-real {
-    position: absolute; top: 8%; right: 15%;
-    width: 90px; height: 90px; border-radius: 50%;
-    background: radial-gradient(circle at 30% 30%, #FFFDF5 0%, #E8E2CE 50%, #B8AF95 100%);
-    box-shadow: 0 0 60px rgba(255, 253, 245, 0.4), inset -10px -10px 20px rgba(0,0,0,0.5);
-    animation: floatMoon 6s ease-in-out infinite alternate;
-}
-.intro-moon-real::after {
-    content: ''; position: absolute; inset: -20px; border-radius: 50%;
-    background: radial-gradient(circle, rgba(255,255,255,0.15) 0%, transparent 60%);
-}
-@keyframes floatMoon { 0% { transform: translateY(0); } 100% { transform: translateY(-10px); } }
-
-/* Starry Sky Layer */
-.intro-stars-bg {
-    position: absolute; inset: 0;
-    background-image: 
-        radial-gradient(1px 1px at 10% 20%, rgba(255,255,255,0.8), transparent),
-        radial-gradient(1.5px 1.5px at 30% 70%, rgba(255,255,255,0.6), transparent),
-        radial-gradient(1px 1px at 50% 40%, rgba(255,255,255,0.9), transparent),
-        radial-gradient(2px 2px at 70% 10%, rgba(255,255,255,0.4), transparent),
-        radial-gradient(1px 1px at 90% 80%, rgba(255,255,255,0.7), transparent);
-    background-size: 200px 200px;
-    animation: starsTwinkle 4s infinite alternate;
-}
-@keyframes starsTwinkle { 0% { opacity: 0.6; } 100% { opacity: 1; } }
-
-/* Custom SVG Sleigh & Reindeer */
-.sleigh-svg-container {
-    position: absolute; top: 30%; left: -300px;
-    width: 250px; height: 100px;
-    animation: flyAcross 5s cubic-bezier(0.4, 0, 0.6, 1) forwards;
-    z-index: 10;
-}
-@keyframes flyAcross {
-    0% { left: -300px; top: 35%; transform: rotate(-8deg) scale(0.8); opacity: 0; }
-    10% { opacity: 1; }
-    40% { top: 25%; transform: rotate(3deg) scale(1); }
-    70% { top: 35%; transform: rotate(-3deg) scale(1.1); }
-    90% { opacity: 1; }
-    100% { left: 110vw; top: 20%; transform: rotate(5deg) scale(0.9); opacity: 0; }
-}
-.sleigh-glow {
-    position: absolute; top: 30%; left: -300px;
-    width: 300px; height: 60px;
-    background: linear-gradient(90deg, transparent, rgba(230, 194, 122, 0.3) 80%, rgba(255, 255, 255, 0.8));
-    border-radius: 50%;
-    filter: blur(8px);
-    animation: flyGlow 5s cubic-bezier(0.4, 0, 0.6, 1) forwards;
-}
-@keyframes flyGlow {
-    0% { left: -300px; top: 35%; opacity: 0; }
-    10% { opacity: 1; }
-    40% { top: 25%; }
-    70% { top: 35%; }
-    90% { opacity: 1; }
-    100% { left: 110vw; top: 20%; opacity: 0; }
-}
-/* SVG Animate Properties */
-.reindeer-leg { animation: runLeg 0.4s ease-in-out infinite alternate; transform-origin: top center; }
-.reindeer-leg:nth-child(2) { animation-delay: 0.2s; }
-@keyframes runLeg { 0% { transform: rotate(-20deg); } 100% { transform: rotate(20deg); } }
-
-/* Elegant Title */
-.intro-title {
-    position: relative; z-index: 20; text-align: center;
-    opacity: 0; transform: translateY(20px);
-    animation: revealTitle 2.5s cubic-bezier(0.2, 0.8, 0.2, 1) 1.5s forwards;
-}
-.intro-title h1 {
-    font-family: 'Playfair Display', serif; font-size: 46px; font-weight: 700;
-    margin: 0; color: #FFF;
-    text-shadow: 0 4px 20px rgba(0,0,0,0.8), 0 0 40px rgba(230, 194, 122, 0.3);
-    letter-spacing: 1px;
-}
-.intro-title p {
-    font-family: 'Inter', sans-serif; font-size: 12px; color: var(--gold);
-    margin-top: 10px; letter-spacing: 6px; text-transform: uppercase; font-weight: 500;
-}
-@keyframes revealTitle {
-    0% { opacity: 0; transform: translateY(20px) scale(0.95); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-/* Premium Loading Line */
-.intro-loader-line {
-    position: absolute; bottom: 15%; width: 150px; height: 2px;
-    background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden;
-    opacity: 0; animation: revealTitle 1s ease 2.5s forwards;
-}
-.intro-loader-line::after {
-    content: ''; position: absolute; top: 0; left: 0; height: 100%; width: 0%;
-    background: linear-gradient(90deg, var(--gold), var(--gold-bright));
-    box-shadow: 0 0 10px var(--gold);
-    animation: loadProgress 2.5s ease-in-out forwards;
-}
-@keyframes loadProgress { 0% { width: 0%; } 100% { width: 100%; } }
-
-/* ================= MAIN APP ================= */
 .app {
     max-width: 480px; margin: auto; position: relative; z-index: 1;
-    opacity: 0; transition: opacity 1.2s ease 0.5s; display: none;
 }
-.app.visible { opacity: 1; display: block; }
 
-/* Header */
-.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+/* HEADER */
+.header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
 .logo-area { display: flex; align-items: center; gap: 12px; }
 .logo-mark {
-    width: 38px; height: 38px; background: linear-gradient(135deg, var(--red), #500);
+    width: 38px; height: 38px; background: linear-gradient(135deg, #1E293B, #0F172A);
     border: 1px solid var(--gold); border-radius: 10px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 18px; box-shadow: 0 4px 15px rgba(153, 27, 27, 0.4);
+    font-family: 'Playfair Display', serif; font-weight: 700; color: var(--gold);
+    font-size: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);
 }
-.logo-text h1 { margin: 0; font-size: 18px; font-weight: 600; font-family: 'Playfair Display', serif; letter-spacing: 0.5px; }
-.logo-text span { font-size: 10px; color: var(--gold); text-transform: uppercase; letter-spacing: 2px; }
-.theme-btn {
-    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 8px; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
-    color: var(--text-main); transition: all 0.2s;
-}
-.theme-btn:hover { background: rgba(255,255,255,0.1); border-color: var(--gold); }
+.logo-text h1 { margin: 0; font-size: 17px; font-weight: 700; font-family: 'Playfair Display', serif; letter-spacing: 0.5px; }
+.logo-text span { font-size: 9px; color: var(--gold); text-transform: uppercase; letter-spacing: 2.5px; font-weight: 600; }
 
-/* Premium Panels (Glassmorphism) */
+/* USER STATUS CARD */
+.user-status-card {
+    background: var(--bg-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
+    padding: 16px 20px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+    animation: fadeInUp 0.5s ease forwards;
+}
+.vip-badge {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;
+    background: linear-gradient(135deg, #F59E0B, #D4AF37); color: #000;
+    padding: 4px 10px; border-radius: 6px; text-transform: uppercase; letter-spacing: 1px;
+}
+.regular-badge {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600;
+    background: rgba(255,255,255,0.08); color: #94A3B8; padding: 4px 10px; border-radius: 6px; text-transform: uppercase;
+}
+
+/* PANELS & ANIMATIONS */
 .panel {
-    background: var(--bg-panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;
+    background: var(--bg-panel); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
     padding: 20px; margin-bottom: 16px; position: relative; overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+    animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .panel::before {
     content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(230, 194, 122, 0.5), transparent);
+    background: linear-gradient(90deg, transparent, var(--border-glow), transparent);
 }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.section-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1.5px; }
-.limit-badge { font-size: 11px; font-weight: 600; background: rgba(230, 194, 122, 0.1); color: var(--gold); padding: 4px 10px; border-radius: 20px; border: 1px solid rgba(230, 194, 122, 0.2); }
-
-/* Status Card */
-.user-status-card {
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
-    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
-    padding: 16px 20px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;
+.section-head h2 { margin: 0; font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1.5px; }
+.limit-badge {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+    background: rgba(212, 175, 55, 0.1); color: var(--gold); padding: 4px 10px; border-radius: 20px; border: 1px solid rgba(212, 175, 55, 0.2);
 }
-.vip-badge { font-size: 11px; font-weight: 700; background: linear-gradient(135deg, #FDE047, #CA8A04); color: #000; padding: 4px 12px; border-radius: 20px; text-transform: uppercase; box-shadow: 0 2px 10px rgba(253, 224, 71, 0.3); }
-.regular-badge { font-size: 11px; font-weight: 500; background: rgba(255,255,255,0.1); color: #E2E8F0; padding: 4px 12px; border-radius: 20px; }
 
-/* Inputs */
-textarea, input[type="text"] {
-    width: 100%; padding: 16px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 12px; color: var(--text-main); outline: none; font-size: 14px; resize: none; transition: all 0.3s;
+@keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(16px); }
+    to { opacity: 1; transform: translateY(0); }
 }
-textarea:focus, input[type="text"]:focus { border-color: var(--gold); background: rgba(0,0,0,0.5); box-shadow: 0 0 0 3px rgba(230, 194, 122, 0.1); }
-textarea { min-height: 110px; line-height: 1.6; }
+
+/* INPUTS & TEXTAREAS */
+textarea, input[type="text"], select {
+    width: 100%; padding: 14px 16px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px; color: var(--text-main); outline: none; font-size: 14px; font-family: 'Inter', sans-serif;
+    transition: all 0.2s ease;
+}
+textarea:focus, input[type="text"]:focus, select:focus {
+    border-color: var(--gold); background: rgba(0,0,0,0.6); box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.1);
+}
+textarea { min-height: 100px; line-height: 1.6; resize: none; }
+select { appearance: none; cursor: pointer; }
+
+/* MIC BUTTON */
+.input-wrap { position: relative; }
 .mic-btn {
-    position: absolute; right: 12px; bottom: 12px; width: 32px; height: 32px;
-    background: rgba(255,255,255,0.1); border-radius: 8px; display: flex; align-items: center; justify-content: center;
+    position: absolute; right: 10px; bottom: 10px; width: 34px; height: 34px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all 0.2s; color: var(--text-muted);
 }
+.mic-btn:hover, .mic-btn.active { color: var(--gold); border-color: var(--gold); background: rgba(212, 175, 55, 0.15); }
+.mic-btn.active { animation: pulseMic 1.2s infinite alternate; }
+@keyframes pulseMic { 0% { transform: scale(1); } 100% { transform: scale(1.08); } }
 
-/* Modern Chips */
-.chips { display: flex; gap: 8px; margin-top: 14px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+/* CHIPS & RATIOS */
+.chips-label { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+.chips { display: flex; gap: 8px; margin-bottom: 14px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
-    white-space: nowrap; padding: 8px 16px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.1);
-    background: rgba(255,255,255,0.03); font-size: 12px; font-weight: 500; color: var(--text-muted); transition: all 0.2s;
+    white-space: nowrap; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.03); font-size: 12px; font-weight: 500; color: var(--text-muted); transition: all 0.2s; cursor: pointer;
 }
-.chip.active { background: var(--text-main); color: var(--bg-dark); border-color: var(--text-main); font-weight: 600; box-shadow: 0 4px 15px rgba(255,255,255,0.2); }
+.chip.active { background: var(--gold); color: #000; border-color: var(--gold); font-weight: 700; box-shadow: 0 4px 15px rgba(212, 175, 55, 0.3); }
 
-/* Buttons */
+/* BUTTONS */
 .btn-primary {
-    width: 100%; padding: 16px; background: linear-gradient(135deg, var(--red), #7F1D1D);
-    border: 1px solid rgba(255,100,100,0.2); color: #fff; border-radius: 12px;
-    font-weight: 600; font-size: 14px; letter-spacing: 0.5px; transition: all 0.3s;
-    box-shadow: 0 8px 25px rgba(153, 27, 27, 0.4);
+    width: 100%; padding: 15px; background: linear-gradient(135deg, #1E293B, #0F172A);
+    border: 1px solid var(--gold); color: var(--gold); border-radius: 12px;
+    font-weight: 600; font-size: 14px; letter-spacing: 0.5px; transition: all 0.2s; cursor: pointer;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
 }
 .btn-primary:active { transform: scale(0.98); }
-.btn-primary:disabled { opacity: 0.5; pointer-events: none; }
 .btn-secondary {
-    width: 100%; padding: 16px; background: transparent; border: 1px solid rgba(255,255,255,0.1);
-    color: var(--text-main); border-radius: 12px; font-weight: 500; font-size: 14px; margin-top: 10px; transition: all 0.3s;
+    width: 100%; padding: 14px; background: transparent; border: 1px solid rgba(255,255,255,0.1);
+    color: var(--text-main); border-radius: 12px; font-weight: 500; font-size: 14px; margin-top: 10px; transition: all 0.2s; cursor: pointer;
 }
 .btn-secondary:active { background: rgba(255,255,255,0.05); }
 .btn-gold {
-    width: 100%; padding: 16px; background: linear-gradient(135deg, var(--gold-bright), #CA8A04);
-    border: none; color: #000; border-radius: 12px; font-weight: 700; font-size: 14px; margin-top: 10px;
-    box-shadow: 0 8px 25px rgba(230, 194, 122, 0.3);
+    width: 100%; padding: 15px; background: linear-gradient(135deg, #F59E0B, #D4AF37);
+    border: none; color: #000; border-radius: 12px; font-weight: 700; font-size: 14px; margin-top: 10px; cursor: pointer;
+    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.3); transition: all 0.2s;
+}
+.btn-gold:active { transform: scale(0.98); }
+.btn-danger {
+    width: 100%; padding: 14px; background: rgba(220, 38, 38, 0.15); border: 1px solid var(--danger);
+    color: #EF4444; border-radius: 12px; font-weight: 600; font-size: 14px; margin-top: 10px; cursor: pointer;
 }
 
-/* Nav */
-.nav {
-    position: fixed; bottom: 0; left: 0; right: 0; background: rgba(10, 15, 28, 0.9);
-    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid rgba(255,255,255,0.05);
-    display: flex; justify-content: center; z-index: 100; padding-bottom: env(safe-area-inset-bottom);
+/* DYNAMIC NAV BAR WITH SLIDER */
+.nav-wrap {
+    position: fixed; bottom: 0; left: 0; right: 0; background: rgba(9, 13, 22, 0.92);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border-top: 1px solid rgba(255,255,255,0.08); z-index: 100; padding-bottom: env(safe-area-inset-bottom);
+}
+.nav { display: flex; justify-content: center; max-width: 480px; margin: auto; position: relative; }
+.nav-slider {
+    position: absolute; bottom: 0; height: 3px; background: var(--gold);
+    border-radius: 3px 3px 0 0; transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 0 12px var(--gold);
 }
 .nav-item {
-    flex: 1; max-width: 120px; padding: 16px 0; text-align: center; font-size: 11px; font-weight: 500;
-    color: var(--text-muted); border-bottom: 2px solid transparent; transition: all 0.2s;
+    flex: 1; padding: 16px 0; text-align: center; font-size: 12px; font-weight: 600;
+    color: var(--text-muted); transition: color 0.2s; cursor: pointer; border: none; background: none;
 }
 .nav-item.active { color: var(--gold); }
-.nav-item.active::after {
-    content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
-    width: 20px; height: 2px; background: var(--gold); border-radius: 2px; box-shadow: 0 0 10px var(--gold);
-}
 
-/* Modals & Loaders */
-.toast {
-    position: fixed; bottom: 100px; left: 50%; transform: translate(-50%, 20px);
-    background: rgba(30, 40, 65, 0.95); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1);
-    color: #fff; padding: 12px 24px; border-radius: 30px; font-size: 13px; font-weight: 500;
-    opacity: 0; pointer-events: none; transition: all 0.3s; z-index: 1000; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+/* OUTPUT DUAL DISPLAY */
+.output-box {
+    background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;
+    padding: 16px; margin-bottom: 12px;
 }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.output-title { font-size: 10px; font-weight: 700; color: var(--gold); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+.output-content { font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.6; word-break: break-word; color: #E2E8F0; }
 
+/* LOADERS & TOAST */
 .loader { display: none; text-align: center; padding: 20px 0; }
 .spinner { width: 24px; height: 24px; margin: 0 auto 12px; border: 2px solid rgba(255,255,255,0.1); border-top-color: var(--gold); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* New Year Modal */
-#ny-modal { position: fixed; inset: 0; z-index: 10000; background: rgba(3, 5, 10, 0.9); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; padding: 20px; }
-#ny-modal.show { display: flex; animation: fadeIn 0.5s ease; }
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-.ny-card { background: linear-gradient(180deg, rgba(30,40,65,0.9), rgba(15,20,35,0.95)); border: 1px solid var(--gold); border-radius: 24px; padding: 40px 24px; max-width: 340px; width: 100%; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 40px rgba(230,194,122,0.2); position: relative; overflow: hidden; animation: popIn 0.6s cubic-bezier(0.34, 1.56, 0.64, 1); }
-@keyframes popIn { 0% { transform: scale(0.8); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
-.ny-emoji { font-size: 56px; margin-bottom: 16px; animation: float 3s ease-in-out infinite; }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
-.ny-title { font-family: 'Playfair Display', serif; font-size: 32px; color: var(--gold-bright); margin: 0 0 16px; }
-.ny-subtitle { color: #CBD5E1; font-size: 14px; line-height: 1.6; margin-bottom: 24px; }
-.ny-btn { background: var(--text-main); color: var(--bg-dark); border: none; padding: 14px 32px; border-radius: 12px; font-weight: 600; font-size: 14px; transition: transform 0.2s; }
-.ny-btn:active { transform: scale(0.95); }
+.toast {
+    position: fixed; bottom: 85px; left: 50%; transform: translate(-50%, 20px);
+    background: #1E293B; border: 1px solid rgba(255,255,255,0.15); color: #F8FAFC;
+    padding: 10px 20px; border-radius: 30px; font-size: 12px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1); z-index: 1000;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-/* Utilities */
-#snow-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; opacity: 0.6; }
+/* SVG ICONS */
+.icon { width: 16px; height: 16px; fill: currentColor; vertical-align: middle; }
 .hidden { display: none !important; }
 </style>
 </head>
 <body data-theme="dark">
 
-<!-- PREMIUM INTRO -->
-<div id="intro-screen">
-    <div class="intro-nebula"></div>
-    <div class="intro-stars-bg"></div>
-    <div class="intro-moon-real"></div>
-    
-    <div class="sleigh-glow"></div>
-    <div class="sleigh-svg-container">
-        <!-- Custom Drawn Reindeer & Sleigh -->
-        <svg viewBox="0 0 250 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- Trail/Stars -->
-            <path d="M10 50 Q 30 40 50 50" stroke="rgba(255,255,255,0.4)" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/>
-            
-            <!-- Reindeer 1 (Front) -->
-            <g transform="translate(10, 30)">
-                <path class="reindeer-leg" d="M15 30 L12 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
-                <path class="reindeer-leg" d="M25 30 L28 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
-                <path d="M10 20 Q 20 10 30 20 L35 30 Q 20 35 10 30 Z" fill="#A68A64"/>
-                <!-- Head -->
-                <path d="M30 15 L40 10 L45 18 L35 22 Z" fill="#A68A64"/>
-                <!-- Antlers -->
-                <path d="M35 12 L30 2 M35 12 L42 4 M30 2 L25 5 M42 4 L45 0" stroke="#D4C4A3" stroke-width="2" stroke-linecap="round"/>
-                <!-- Glowing Nose -->
-                <circle cx="45" cy="18" r="3" fill="#FF0000" filter="drop-shadow(0 0 4px #FF0000)"/>
-                <!-- Harness -->
-                <path d="M20 20 L40 18" stroke="#B91C1C" stroke-width="1.5"/>
-            </g>
+<div class="parallax-bg" id="parallax"></div>
 
-            <!-- Reindeer 2 (Back) -->
-            <g transform="translate(70, 30)">
-                <path class="reindeer-leg" d="M15 30 L12 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
-                <path class="reindeer-leg" d="M25 30 L28 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
-                <path d="M10 20 Q 20 10 30 20 L35 30 Q 20 35 10 30 Z" fill="#A68A64"/>
-                <path d="M30 15 L40 10 L45 18 L35 22 Z" fill="#A68A64"/>
-                <path d="M35 12 L30 2 M35 12 L42 4 M30 2 L25 5 M42 4 L45 0" stroke="#D4C4A3" stroke-width="2" stroke-linecap="round"/>
-                <circle cx="45" cy="18" r="3" fill="#FF0000" filter="drop-shadow(0 0 4px #FF0000)"/>
-                <path d="M20 20 L40 18" stroke="#B91C1C" stroke-width="1.5"/>
-            </g>
-
-            <!-- Sleigh (Santa) -->
-            <g transform="translate(130, 25)">
-                <!-- Sleigh Body -->
-                <path d="M10 30 Q 15 50 30 50 L 80 50 Q 90 50 90 40 L 90 25 Q 70 25 50 25 Z" fill="#991B1B"/>
-                <path d="M10 30 Q 15 50 30 50 L 80 50 Q 90 50 90 40" stroke="var(--gold)" stroke-width="2" fill="none"/>
-                <!-- Skis -->
-                <path d="M5 52 L 95 52 Q 105 52 105 45" stroke="var(--gold)" stroke-width="3" stroke-linecap="round" fill="none"/>
-                <!-- Santa Body -->
-                <circle cx="40" cy="15" r="8" fill="#F8FAFC"/> <!-- Face -->
-                <path d="M30 20 Q 40 40 50 20 Z" fill="#991B1B"/> <!-- Coat -->
-                <!-- Hat -->
-                <path d="M32 10 Q 40 0 48 10 L 50 12 L 30 12 Z" fill="#DC2626"/>
-                <circle cx="50" cy="12" r="3" fill="#FFF"/> <!-- Pompom -->
-                <!-- Sack -->
-                <path d="M70 25 C 65 20 80 15 85 25 L 80 40 L 70 40 Z" fill="#4A1C1C"/>
-                <!-- Reins -->
-                <path d="M20 20 C 0 15 -30 20 -50 15" stroke="#B91C1C" stroke-width="1.5" fill="none"/>
-            </g>
-        </svg>
-    </div>
-
-    <div class="intro-title">
-        <h1>Fishka Studio</h1>
-        <p>Premium AI Prompts</p>
-    </div>
-    
-    <div class="intro-loader-line"></div>
-</div>
-
-<canvas id="snow-canvas"></canvas>
-
-<!-- MAIN APP -->
-<div class="app" id="main-app">
+<div class="app">
+    <!-- HEADER -->
     <header class="header">
         <div class="logo-area">
-            <div class="logo-mark">🎄</div>
+            <div class="logo-mark">F</div>
             <div class="logo-text">
-                <h1>FISHKA</h1>
-                <span>Premium AI</span>
+                <h1>FISHKA STUDIO</h1>
+                <span>PROMPT ENGINE</span>
             </div>
         </div>
-        <div style="display:flex; gap:8px;">
-            <button class="theme-btn" id="music-toggle" onclick="toggleMusic()">🎵</button>
-            <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">☀️</button>
-        </div>
+        <div id="ban-indicator" class="hidden" style="font-size:10px; font-weight:700; color:var(--danger); border:1px solid var(--danger); padding:4px 8px; border-radius:6px;">BANNED</div>
     </header>
 
+    <!-- STATUS CARD -->
     <div class="user-status-card">
         <div>
-            <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">Статус</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;">Account Status</div>
             <div id="user-status-badge" class="regular-badge">Standard</div>
         </div>
         <div style="text-align:right;">
-            <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">Рефералы</div>
-            <div style="font-weight:600; font-size:14px;" id="user-ref-count">0 чел. (0 бон.)</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;">Referrals / Bonus</div>
+            <div style="font-weight:700; font-size:13px; font-family:'JetBrains Mono', monospace;" id="user-ref-count">0 (0 bonus)</div>
         </div>
     </div>
 
-    <!-- TABS -->
+    <!-- TAB 1: GENERATOR -->
     <div id="tab-generator">
         <div class="panel">
             <div class="section-head">
-                <h2>Source Idea</h2>
+                <h2>Source Concept</h2>
                 <span class="limit-badge" id="limit-text">25 / 25</span>
             </div>
             <div class="input-wrap">
-                <textarea id="prompt" maxlength="1200" placeholder="Describe your concept..."></textarea>
-                <button class="mic-btn" onclick="startVoice()">🎤</button>
+                <textarea id="prompt" maxlength="1200" placeholder="Type your idea or describe a scene..."></textarea>
+                <button class="mic-btn" id="mic-btn" onclick="toggleVoiceInput()" title="Voice Input">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+                </button>
             </div>
-            <div class="chips" id="styles">
-                <button class="chip active" data-style="cinematic">Cinematic</button>
-                <button class="chip" data-style="realistic">Realistic</button>
-                <button class="chip" data-style="anime">Anime</button>
-                <button class="chip" data-style="fantasy">Fantasy</button>
+
+            <div style="margin-top:14px;">
+                <div class="chips-label">Visual Style</div>
+                <div class="chips" id="styles">
+                    <div class="chip active" data-style="cinematic">Cinematic</div>
+                    <div class="chip" data-style="photorealistic">Realistic</div>
+                    <div class="chip" data-style="anime">Anime</div>
+                    <div class="chip" data-style="fantasy">Fantasy</div>
+                    <div class="chip" data-style="3d">3D Render</div>
+                </div>
             </div>
+
+            <div>
+                <div class="chips-label">Aspect Ratio</div>
+                <div class="chips" id="ratios">
+                    <div class="chip active" data-ratio="1:1">1:1</div>
+                    <div class="chip" data-ratio="9:16">9:16</div>
+                    <div class="chip" data-ratio="16:9">16:9</div>
+                    <div class="chip" data-ratio="4:5">4:5</div>
+                    <div class="chip" data-ratio="21:9">21:9</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- IMAGE TO PROMPT (REVERSE PROMPT) -->
+        <div class="panel">
+            <div class="section-head"><h2>Image to Prompt</h2></div>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0;">Upload an image to reverse engineer its prompt details.</p>
+            <input type="text" id="img-url-input" placeholder="Paste Image URL..." style="margin-bottom:10px;">
+            <button class="btn-secondary" onclick="generateFromImage()">Analyze Image & Generate Prompt</button>
         </div>
 
         <div class="panel">
-            <div class="section-head"><h2>Configuration</h2></div>
-            <select id="goal" style="width:100%; padding:14px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); border-radius:12px; color:#fff; margin-bottom:16px; outline:none;">
-                <option value="image">Image Generation</option>
-                <option value="character">Character Design</option>
-                <option value="logo">Logo / Branding</option>
+            <div class="section-head"><h2>Execution Config</h2></div>
+            <select id="goal" style="margin-bottom:14px;">
+                <option value="image">Image Generation Prompt</option>
+                <option value="character">Character Concept Sheet</option>
+                <option value="logo">Logo & Branding Design</option>
             </select>
-            <button class="btn-primary" id="enhance" onclick="enhancePrompt()">Enhance Prompt</button>
-            <button class="btn-secondary" onclick="getRandomIdea()">Random Idea</button>
-            <div class="loader" id="loader"><div class="spinner"></div><span>Generating...</span></div>
+            <button class="btn-primary" id="btn-enhance" onclick="enhancePrompt()">Generate Prompt Engine</button>
+            <button class="btn-secondary" onclick="getRandomIdea()">Random Idea Preset</button>
+
+            <div class="loader" id="loader">
+                <div class="spinner"></div>
+                <span style="font-size:12px; color:var(--text-muted);">Constructing Dual Prompt...</span>
+            </div>
         </div>
 
+        <!-- DUAL OUTPUT DISPLAY -->
         <div class="panel hidden" id="result-panel">
-            <div class="section-head"><h2>Output</h2></div>
-            <div class="result-text" id="result-text" style="background:rgba(0,0,0,0.3); padding:16px; border-radius:12px; font-family:monospace; font-size:13px; line-height:1.6; margin-bottom:16px; border:1px solid rgba(255,255,255,0.05);"></div>
-            <button class="btn-primary" onclick="copyResult()">Copy to Clipboard</button>
-            <button class="btn-secondary" onclick="shareResult()">Publish to Gallery</button>
+            <div class="section-head"><h2>Generated Outputs</h2></div>
+            
+            <div class="output-box">
+                <div class="output-title">English Prompt (Ready for AI)</div>
+                <div class="output-content" id="result-text-en"></div>
+            </div>
+
+            <div class="output-box">
+                <div class="output-title">Russian Translation & Details</div>
+                <div class="output-content" id="result-text-ru"></div>
+            </div>
+
+            <button class="btn-primary" onclick="copyEnglishResult()">Copy English Prompt</button>
+            <button class="btn-secondary" onclick="shareResult()">Publish to Public Gallery</button>
         </div>
     </div>
 
+    <!-- TAB 2: GALLERY -->
     <div id="tab-gallery" class="hidden">
         <div class="panel">
             <div class="section-head">
                 <h2>Public Gallery</h2>
-                <button style="font-size:12px; color:var(--gold); background:none; border:none;" onclick="loadGallery()">Refresh</button>
+                <button style="font-size:11px; color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;" onclick="loadGallery()">Refresh</button>
             </div>
             <div class="gallery-grid" id="gallery-list" style="display:grid; gap:12px;"></div>
         </div>
     </div>
 
+    <!-- TAB 3: PROFILE -->
     <div id="tab-profile" class="hidden">
         <div class="panel">
-            <div class="section-head"><h2>VIP Access</h2></div>
-            <p style="font-size:13px; color:var(--text-muted); margin-top:0; line-height:1.6;">Unlock <b style="color:var(--gold);">unlimited generations</b> and priority server access.</p>
-            <button class="btn-gold" onclick="buyVipStars()">Buy VIP (10 Stars ⭐)</button>
+            <div class="section-head"><h2>VIP Unlimited Access</h2></div>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;">Unlock <b>unlimited generations</b> without daily limits and priority server processing speed.</p>
+            <button class="btn-gold" onclick="buyVipStars()">Purchase VIP Status (10 Stars)</button>
+        </div>
+
+        <div class="panel">
+            <div class="section-head"><h2>Redeem Promo Code</h2></div>
+            <input type="text" id="promo-input" placeholder="Enter promo code..." style="margin-bottom:10px; text-transform:uppercase;">
+            <button class="btn-primary" onclick="redeemPromo()">Activate Code</button>
         </div>
 
         <div class="panel">
             <div class="section-head"><h2>Referral Program</h2></div>
-            <p style="font-size:13px; color:var(--text-muted); margin-top:0; line-height:1.6;">Invite friends and get <b style="color:var(--gold);">+5 bonus generations</b> for each!</p>
-            <input type="text" id="ref-link-input" readonly value="Loading..." style="margin-bottom:12px;">
-            <button class="btn-secondary" onclick="copyRefLink()">Copy Link</button>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;">Invite users and receive <b>+5 bonus generations</b> for each user!</p>
+            <input type="text" id="ref-link-input" readonly value="Loading Link..." style="margin-bottom:10px;">
+            <button class="btn-secondary" onclick="copyRefLink()">Copy Referral Link</button>
         </div>
     </div>
 
+    <!-- TAB 4: ADMIN CONTROL (ID 5339449228) -->
     <div id="tab-admin" class="hidden">
         <div class="panel">
-            <div class="section-head"><h2>Admin Center</h2><span class="limit-badge">ID: 5339449228</span></div>
+            <div class="section-head">
+                <h2>Admin Control Center</h2>
+                <span class="limit-badge">ID: 5339449228</span>
+            </div>
+            
             <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:16px;">
-                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:12px; text-align:center;">
-                    <div style="font-size:18px; font-weight:700; color:var(--gold);" id="adm-stat-users">0</div>
-                    <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Users</div>
+                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:10px; text-align:center;">
+                    <div style="font-size:18px; font-weight:700; color:var(--gold); font-family:'JetBrains Mono';" id="adm-stat-users">0</div>
+                    <div style="font-size:9px; color:var(--text-muted); text-transform:uppercase;">Users</div>
                 </div>
-                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:12px; text-align:center;">
-                    <div style="font-size:18px; font-weight:700; color:var(--gold);" id="adm-stat-gens">0</div>
-                    <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Gens</div>
+                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:10px; text-align:center;">
+                    <div style="font-size:18px; font-weight:700; color:var(--gold); font-family:'JetBrains Mono';" id="adm-stat-gens">0</div>
+                    <div style="font-size:9px; color:var(--text-muted); text-transform:uppercase;">Generations</div>
                 </div>
-                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:12px; text-align:center;">
-                    <div style="font-size:18px; font-weight:700; color:var(--gold);" id="adm-stat-stars">0</div>
-                    <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Stars</div>
+                <div style="background:rgba(0,0,0,0.3); padding:12px; border-radius:10px; text-align:center;">
+                    <div style="font-size:18px; font-weight:700; color:var(--gold); font-family:'JetBrains Mono';" id="adm-stat-stars">0</div>
+                    <div style="font-size:9px; color:var(--text-muted); text-transform:uppercase;">Stars</div>
                 </div>
             </div>
-            <button class="btn-secondary" onclick="loadAdminStats()">Refresh Stats</button>
-            <button class="btn-danger" onclick="adminClearGallery()">Clear Gallery</button>
+
+            <button class="btn-secondary" onclick="loadAdminStats()">Refresh Admin Stats</button>
+            <button class="btn-danger" onclick="adminClearGallery()">Clear Public Gallery</button>
         </div>
 
+        <!-- PROMO CODE CREATOR -->
         <div class="panel">
-            <div class="section-head"><h2>Broadcast</h2></div>
-            <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:12px;" placeholder="Message text..."></textarea>
-            <input type="text" id="broadcast-photo-url" placeholder="Photo URL (optional)" style="margin-bottom:12px;">
-            <button class="btn-primary" id="btn-broadcast" onclick="adminBroadcast()">Send Broadcast</button>
+            <div class="section-head"><h2>Create Promo Code</h2></div>
+            <input type="text" id="adm-promo-code" placeholder="PROMO CODE NAME" style="margin-bottom:10px; text-transform:uppercase;">
+            <select id="adm-promo-type" style="margin-bottom:10px;">
+                <option value="bonus">Bonus Generations (+Gens)</option>
+                <option value="vip">VIP Status Grant</option>
+            </select>
+            <input type="text" id="adm-promo-val" placeholder="Reward Value (e.g. 10)" style="margin-bottom:10px;">
+            <input type="text" id="adm-promo-uses" placeholder="Max Activations Count (e.g. 50)" style="margin-bottom:10px;">
+            <button class="btn-primary" onclick="adminCreatePromo()">Create Promo Code</button>
         </div>
 
+        <!-- BAN / UNBAN SYSTEM -->
         <div class="panel">
-            <div class="section-head"><h2>Recent Logs</h2></div>
-            <div class="logs-container" id="admin-logs-list" style="max-height:300px; overflow-y:auto; font-size:12px;"></div>
+            <div class="section-head"><h2>User Ban System</h2></div>
+            <input type="text" id="adm-ban-id" placeholder="Telegram User ID" style="margin-bottom:10px;">
+            <div style="display:flex; gap:8px;">
+                <button class="btn-danger" style="margin-top:0;" onclick="adminBanUser(true)">Ban User</button>
+                <button class="btn-secondary" style="margin-top:0;" onclick="adminBanUser(false)">Unban User</button>
+            </div>
+        </div>
+
+        <!-- GRANT VIP BY ID -->
+        <div class="panel">
+            <div class="section-head"><h2>Grant VIP Status</h2></div>
+            <input type="text" id="grant-vip-id" placeholder="Telegram User ID" style="margin-bottom:10px;">
+            <button class="btn-gold" onclick="adminGrantVip()">Grant VIP Status</button>
+        </div>
+
+        <!-- BROADCAST -->
+        <div class="panel">
+            <div class="section-head"><h2>Broadcast Message</h2></div>
+            <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:10px;" placeholder="Message text..."></textarea>
+            <input type="text" id="broadcast-photo-url" placeholder="Optional Photo URL" style="margin-bottom:10px;">
+            <button class="btn-primary" onclick="adminBroadcast()">Send Broadcast</button>
+        </div>
+
+        <!-- LOGS -->
+        <div class="panel">
+            <div class="section-head"><h2>Activity Logs</h2></div>
+            <div class="logs-container" id="admin-logs-list" style="max-height:280px; overflow-y:auto; font-size:11px;"></div>
         </div>
     </div>
 </div>
 
-<!-- NAV -->
-<div class="nav">
-    <button class="nav-item active" id="nav-gen" onclick="switchTab('generator')">Generator</button>
-    <button class="nav-item" id="nav-gal" onclick="switchTab('gallery')">Gallery</button>
-    <button class="nav-item" id="nav-prof" onclick="switchTab('profile')">Profile</button>
-    <button class="nav-item hidden" id="nav-adm" onclick="switchTab('admin')">Admin</button>
-</div>
-
-<!-- NY MODAL -->
-<div id="ny-modal">
-    <div class="ny-card">
-        <div class="ny-emoji">🎉</div>
-        <h2 class="ny-title">С Новым Годом!</h2>
-        <p class="ny-subtitle">Пусть этот год принесёт вам вдохновение, удачу и множество креативных идей.</p>
-        <button class="ny-btn" onclick="closeNYModal()">Продолжить</button>
+<!-- DYNAMIC BOTTOM NAV -->
+<div class="nav-wrap">
+    <div class="nav">
+        <div class="nav-slider" id="nav-slider"></div>
+        <button class="nav-item active" id="nav-gen" onclick="switchTab('generator', 0)">Engine</button>
+        <button class="nav-item" id="nav-gal" onclick="switchTab('gallery', 1)">Gallery</button>
+        <button class="nav-item" id="nav-prof" onclick="switchTab('profile', 2)">Profile</button>
+        <button class="nav-item hidden" id="nav-adm" onclick="switchTab('admin', 3)">Admin</button>
     </div>
 </div>
 
@@ -591,170 +516,355 @@ tg?.ready(); tg?.expand();
 const ADMIN_ID = 5339449228;
 const currentUserId = tg?.initDataUnsafe?.user?.id || 0;
 
+// Admin Access Control
 if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').classList.remove('hidden');
 }
 
-/* INTRO SEQUENCE */
-setTimeout(() => {
-    document.getElementById('intro-screen').classList.add('hidden');
-    document.getElementById('main-app').classList.add('visible');
-}, 4500); // 4.5 секунды на анимацию полета и появление
+// Parallax Movement Effect
+window.addEventListener('mousemove', (e) => {
+    const px = (e.clientX / window.innerWidth - 0.5) * 30;
+    const py = (e.clientY / window.innerHeight - 0.5) * 30;
+    document.getElementById('parallax').style.setProperty('--px', px + 'px');
+    document.getElementById('parallax').style.setProperty('--py', py + 'px');
+});
 
-/* SNOWFALL */
-const canvas = document.getElementById('snow-canvas');
-const ctx = canvas.getContext('2d');
-let flakes = [];
-function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
-resizeCanvas(); window.addEventListener('resize', resizeCanvas);
-
-function initFlakes() {
-    flakes = [];
-    for (let i = 0; i < 60; i++) {
-        flakes.push({
-            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
-            r: Math.random() * 1.5 + 0.5, s: Math.random() * 0.5 + 0.2,
-            drift: Math.random() * 0.4 - 0.2, o: Math.random() * 0.5 + 0.3
-        });
+// Dynamic Nav Slider Position
+function updateNavSlider(index) {
+    const items = document.querySelectorAll('.nav-item:not(.hidden)');
+    const activeItem = items[index] || items[0];
+    const slider = document.getElementById('nav-slider');
+    if (activeItem && slider) {
+        slider.style.width = activeItem.offsetWidth + 'px';
+        slider.style.left = activeItem.offsetLeft + 'px';
     }
 }
-initFlakes();
+setTimeout(() => updateNavSlider(0), 100);
+window.addEventListener('resize', () => updateNavSlider(currentTabIdx));
 
-function drawSnow() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    flakes.forEach(f => {
-        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,255,255,${f.o})`; ctx.fill();
-        f.y += f.s; f.x += f.drift;
-        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
-    });
-    requestAnimationFrame(drawSnow);
-}
-drawSnow();
-
-/* MUSIC (Silent Night melody via Web Audio) */
-let audioCtx = null, musicInterval = null, musicPlaying = false;
-const melody = [
-    [329.63,0.4],[329.63,0.4],[329.63,0.8],
-    [329.63,0.4],[329.63,0.4],[329.63,0.8],
-    [329.63,0.4],[392.00,0.4],[261.63,0.5],[293.66,0.4],[329.63,0.9]
-];
-function playNote(freq, dur, time) {
-    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
-    osc.type = 'sine'; osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, time); gain.gain.linearRampToValueAtTime(0.03, time + 0.05);
-    gain.gain.exponentialRampToValueAtTime(0.001, time + dur - 0.05);
-    osc.connect(gain); gain.connect(audioCtx.destination); osc.start(time); osc.stop(time + dur);
-}
-function startMusic() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    musicPlaying = true; document.getElementById('music-toggle').style.color = 'var(--gold)';
-    const loop = () => {
-        if (!musicPlaying) return;
-        let t = audioCtx.currentTime + 0.1;
-        melody.forEach(([f,d]) => { playNote(f,d,t); t += d; });
-        musicInterval = setTimeout(loop, (t - audioCtx.currentTime + 3) * 1000);
-    };
-    loop();
-}
-function toggleMusic() {
-    if (musicPlaying) { musicPlaying = false; clearTimeout(musicInterval); document.getElementById('music-toggle').style.color = ''; }
-    else startMusic();
-}
-document.addEventListener('click', function f() { if(!musicPlaying) startMusic(); document.removeEventListener('click', f); }, { once: true });
-
-/* THEME */
-function toggleTheme() {
-    const isDark = document.body.getAttribute('data-theme') === 'dark';
-    document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
-    document.getElementById('theme-toggle').textContent = isDark ? '🌙' : '☀️';
-    // (В реальном проекте тут переключение CSS переменных для светлой темы)
-}
-
-/* NEW YEAR CHECK */
-function checkNY() {
-    const now = new Date();
-    const isNY = (now.getMonth() === 11 && now.getDate() === 31 && now.getHours() === 23) || (now.getMonth() === 0 && now.getDate() === 1);
-    if (isNY && localStorage.getItem('ny_shown') !== String(now.getFullYear())) {
-        document.getElementById('ny-modal').classList.add('show');
-        localStorage.setItem('ny_shown', String(now.getFullYear()));
-    }
-}
-setInterval(checkNY, 30000); setTimeout(checkNY, 5000);
-function closeNYModal() { document.getElementById('ny-modal').classList.remove('show'); }
-
-/* CORE LOGIC */
-function switchTab(t) {
+let currentTabIdx = 0;
+function switchTab(t, idx) {
+    currentTabIdx = idx;
     ['generator','gallery','profile','admin'].forEach(x => document.getElementById('tab-'+x).classList.add('hidden'));
     document.getElementById('tab-'+t).classList.remove('hidden');
     document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    
     const map = {generator:'gen', gallery:'gal', profile:'prof', admin:'adm'};
     document.getElementById('nav-'+map[t]).classList.add('active');
-    if(t==='gallery') loadGallery(); if(t==='admin') loadAdminStats();
+    updateNavSlider(idx);
+
+    if(t==='gallery') loadGallery();
+    if(t==='admin') loadAdminStats();
 }
 
+// Style & Ratio Selectors
+let selectedStyle = "cinematic";
+let selectedRatio = "1:1";
+
+document.querySelectorAll("#styles .chip").forEach(c => c.onclick = () => {
+    document.querySelectorAll("#styles .chip").forEach(x => x.classList.remove("active"));
+    c.classList.add("active");
+    selectedStyle = c.dataset.style;
+});
+
+document.querySelectorAll("#ratios .chip").forEach(c => c.onclick = () => {
+    document.querySelectorAll("#ratios .chip").forEach(x => x.classList.remove("active"));
+    c.classList.add("active");
+    selectedRatio = c.dataset.ratio;
+});
+
+// Speech Recognition (Microphone)
+let recognition = null;
+function toggleVoiceInput() {
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+        return toast("Speech recognition not supported on this device");
+    }
+    const btn = document.getElementById('mic-btn');
+    if (recognition) {
+        recognition.stop();
+        recognition = null;
+        btn.classList.remove('active');
+        return toast("Voice input stopped");
+    }
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recognition = new SpeechRec();
+    recognition.lang = 'ru-RU';
+    recognition.interimResults = false;
+    btn.classList.add('active');
+    toast("Listening...");
+
+    recognition.onresult = (e) => {
+        const text = e.results[0][0].transcript;
+        document.getElementById('prompt').value += (document.getElementById('prompt').value ? ' ' : '') + text;
+        btn.classList.remove('active');
+        recognition = null;
+        toast("Voice captured");
+    };
+
+    recognition.onerror = () => {
+        btn.classList.remove('active');
+        recognition = null;
+        toast("Voice recognition error");
+    };
+}
+
+// API Calls
 async function loadUserData() {
     try {
-        const r = await fetch(`/api/user_info?user_id=${currentUserId}`); const d = await r.json();
-        if (d.banner) { /* ... */ }
+        const r = await fetch(`/api/user_info?user_id=${currentUserId}`);
+        const d = await r.json();
+
+        if (d.banned) {
+            document.getElementById('ban-indicator').classList.remove('hidden');
+            document.getElementById('btn-enhance').disabled = true;
+            toast("Your account is banned");
+        }
+
         const b = document.getElementById('user-status-badge');
-        if (d.is_vip) { b.className = 'vip-badge'; b.textContent = 'VIP UNLIMITED'; document.getElementById('limit-text').textContent = '∞'; }
-        else { b.className = 'regular-badge'; b.textContent = 'Standard'; document.getElementById('limit-text').textContent = Math.max(0, 25+d.bonus_generations-d.used_today) + ' / ' + (25+d.bonus_generations); }
-        document.getElementById('user-ref-count').textContent = `${d.ref_count} чел. (+${d.bonus_generations})`;
+        if (d.is_vip) {
+            b.className = 'vip-badge';
+            b.textContent = 'VIP UNLIMITED';
+            document.getElementById('limit-text').textContent = '∞';
+        } else {
+            b.className = 'regular-badge';
+            b.textContent = 'Standard';
+            document.getElementById('limit-text').textContent = Math.max(0, 25 + d.bonus_generations - d.used_today) + ' / ' + (25 + d.bonus_generations);
+        }
+
+        document.getElementById('user-ref-count').textContent = `${d.ref_count} (${d.bonus_generations} bonus)`;
         document.getElementById('ref-link-input').value = `https://t.me/FishkaPromt_bot?start=ref_${currentUserId}`;
-    } catch(e){}
+    } catch(e) {}
 }
 loadUserData();
 
 async function enhancePrompt() {
-    const p = document.getElementById('prompt').value.trim(); if(!p) return toast("Enter idea");
-    document.getElementById('loader').style.display = 'block'; document.getElementById('result-panel').classList.add('hidden');
+    const p = document.getElementById('prompt').value.trim();
+    if (!p) return toast("Enter your concept first");
+
+    document.getElementById('loader').style.display = 'block';
+    document.getElementById('result-panel').classList.add('hidden');
+
     try {
-        const r = await fetch('/api/enhance', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ prompt: p, style:'cinematic', goal:'image', user_id: currentUserId }) });
+        const r = await fetch('/api/enhance', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                prompt: p, style: selectedStyle, ratio: selectedRatio,
+                goal: document.getElementById('goal').value, user_id: currentUserId
+            })
+        });
         const d = await r.json();
-        if(d.prompt) { document.getElementById('result-text').textContent = d.prompt; document.getElementById('result-panel').classList.remove('hidden'); loadUserData(); toast("Done"); }
-        else toast(d.error);
-    } catch(e) { toast("Error"); } finally { document.getElementById('loader').style.display = 'none'; }
+        if (d.prompt_en) {
+            document.getElementById('result-text-en').textContent = d.prompt_en;
+            document.getElementById('result-text-ru').textContent = d.prompt_ru;
+            document.getElementById('result-panel').classList.remove('hidden');
+            loadUserData();
+            toast("Dual Prompt Generated");
+        } else {
+            toast(d.error || "Generation limit reached");
+        }
+    } catch(e) {
+        toast("Network Error");
+    } finally {
+        document.getElementById('loader').style.display = 'none';
+    }
 }
 
-function copyResult() { navigator.clipboard.writeText(document.getElementById('result-text').textContent); toast("Copied"); }
-async function shareResult() { await fetch('/api/gallery', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ prompt: document.getElementById('result-text').textContent, user_id: currentUserId }) }); toast("Published"); }
+async function generateFromImage() {
+    const url = document.getElementById('img-url-input').value.trim();
+    if (!url) return toast("Provide an image URL first");
+
+    document.getElementById('loader').style.display = 'block';
+    document.getElementById('result-panel').classList.add('hidden');
+
+    try {
+        const r = await fetch('/api/image_to_prompt', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ image_url: url, ratio: selectedRatio, user_id: currentUserId })
+        });
+        const d = await r.json();
+        if (d.prompt_en) {
+            document.getElementById('result-text-en').textContent = d.prompt_en;
+            document.getElementById('result-text-ru').textContent = d.prompt_ru;
+            document.getElementById('result-panel').classList.remove('hidden');
+            toast("Reverse Prompt Created");
+        } else {
+            toast(d.error || "Image analysis failed");
+        }
+    } catch(e) {
+        toast("Error processing image");
+    } finally {
+        document.getElementById('loader').style.display = 'none';
+    }
+}
+
+function copyEnglishResult() {
+    navigator.clipboard.writeText(document.getElementById('result-text-en').textContent);
+    toast("English Prompt Copied");
+}
+
+async function shareResult() {
+    const p = document.getElementById('result-text-en').textContent;
+    if(!p) return;
+    await fetch('/api/gallery', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ prompt: p, user_id: currentUserId })
+    });
+    toast("Published to Public Gallery");
+}
+
+async function redeemPromo() {
+    const code = document.getElementById('promo-input').value.trim();
+    if(!code) return toast("Enter promo code");
+    const r = await fetch('/api/redeem_promo', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ code: code, user_id: currentUserId })
+    });
+    const d = await r.json();
+    if(d.success) {
+        toast(d.message);
+        document.getElementById('promo-input').value = '';
+        loadUserData();
+    } else {
+        toast(d.error || "Invalid promo code");
+    }
+}
 
 async function loadGallery() {
     const g = document.getElementById('gallery-list');
     try {
-        const r = await fetch('/api/gallery'); const d = await r.json();
-        g.innerHTML = d.items.map((i,x) => `<div style="background:rgba(255,255,255,0.03); padding:16px; border-radius:12px; border:1px solid rgba(255,255,255,0.05);"><div style="font-size:13px; margin-bottom:12px; line-height:1.5;">${escapeHtml(i.prompt)}</div><div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);"><span>${i.date}</span><button onclick="document.getElementById('prompt').value='${escapeHtml(i.prompt)}'; switchTab('generator');" style="color:var(--gold); background:none; border:none; font-weight:600;">Use</button></div></div>`).join('');
+        const r = await fetch('/api/gallery');
+        const d = await r.json();
+        g.innerHTML = d.items.map((i) => `
+            <div style="background:rgba(0,0,0,0.3); padding:16px; border-radius:12px; border:1px solid rgba(255,255,255,0.06);">
+                <div style="font-size:13px; margin-bottom:12px; line-height:1.5; font-family:'JetBrains Mono';">${escapeHtml(i.prompt)}</div>
+                <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);">
+                    <span>${i.date}</span>
+                    <button onclick="document.getElementById('prompt').value='${escapeHtml(i.prompt)}'; switchTab('generator', 0);" style="color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;">Use Prompt</button>
+                </div>
+            </div>
+        `).join('');
     } catch(e){}
 }
 
 async function buyVipStars() {
     try {
-        const r = await fetch('/api/buy_vip', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ user_id: currentUserId }) });
+        const r = await fetch('/api/buy_vip', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ user_id: currentUserId })
+        });
         const d = await r.json();
-        if(d.invoice_url && tg?.openInvoice) tg.openInvoice(d.invoice_url, s => { if(s==='paid'){ loadUserData(); toast("VIP Activated"); } });
+        if(d.invoice_url && tg?.openInvoice) {
+            tg.openInvoice(d.invoice_url, s => {
+                if(s === 'paid'){ loadUserData(); toast("VIP Activated"); }
+            });
+        }
     } catch(e){}
 }
 
-function getRandomIdea() { const i = ["Futuristic city overgrown with cherry blossoms","Miniature house inside a glass planet","Space train through aurora borealis"]; document.getElementById('prompt').value = i[Math.floor(Math.random()*i.length)]; }
+function copyRefLink() {
+    navigator.clipboard.writeText(document.getElementById('ref-link-input').value);
+    toast("Referral Link Copied");
+}
+
+function getRandomIdea() {
+    const ideas = [
+        "Futuristic metropolis with neon cherry blossoms and flying vehicles",
+        "Miniature ecosystem housed inside a glowing glass sphere",
+        "Cyberpunk warrior standing under rainy atmospheric skyline",
+        "Ancient temple floating in space surrounded by nebulae"
+    ];
+    document.getElementById('prompt').value = ideas[Math.floor(Math.random()*ideas.length)];
+}
+
 function escapeHtml(t){ return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function toast(t){ const e = document.getElementById('toast'); e.textContent = t; e.classList.add('show'); setTimeout(()=>e.classList.remove('show'), 3000); }
 
+/* ADMIN FUNCTIONS */
 async function loadAdminStats() {
     try {
-        const r = await fetch('/api/admin/stats', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID }) });
+        const r = await fetch('/api/admin/stats', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID })
+        });
         const d = await r.json();
         if(d.users !== undefined) {
             document.getElementById('adm-stat-users').textContent = d.users;
             document.getElementById('adm-stat-gens').textContent = d.generations;
             document.getElementById('adm-stat-stars').textContent = d.stars;
-            document.getElementById('admin-logs-list').innerHTML = d.logs.map(l => `<div style="background:rgba(0,0,0,0.2); padding:10px; border-radius:8px; margin-bottom:6px; border-left:2px solid var(--gold);"><div style="display:flex; justify-content:space-between; color:var(--text-muted); font-size:10px; margin-bottom:4px;"><span>${l.type}</span><span>${l.time}</span></div><div style="font-weight:500;">${escapeHtml(l.title)}</div></div>`).join('');
+            document.getElementById('admin-logs-list').innerHTML = d.logs.map(l => `
+                <div style="background:rgba(0,0,0,0.3); padding:10px; border-radius:8px; margin-bottom:6px; border-left:2px solid var(--gold);">
+                    <div style="display:flex; justify-content:space-between; color:var(--text-muted); font-size:10px; margin-bottom:4px;">
+                        <span>${l.type}</span><span>${l.time}</span>
+                    </div>
+                    <div style="font-weight:600; color:#F1F5F9;">${escapeHtml(l.title)}</div>
+                    ${l.details ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">${escapeHtml(l.details)}</div>` : ''}
+                </div>
+            `).join('');
         }
     } catch(e){}
 }
-async function adminClearGallery() { if(!confirm("Clear?")) return; await fetch('/api/admin/clear_gallery', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID }) }); toast("Cleared"); loadAdminStats(); }
-async function adminBroadcast() { const t = document.getElementById('broadcast-msg').value; if(!t) return; const f = new FormData(); f.append('admin_id', currentUserId || ADMIN_ID); f.append('text', t); await fetch('/api/admin/broadcast', { method:'POST', body: f }); toast("Sent"); loadAdminStats(); }
+
+async function adminCreatePromo() {
+    const code = document.getElementById('adm-promo-code').value.trim();
+    const type = document.getElementById('adm-promo-type').value;
+    const val = parseInt(document.getElementById('adm-promo-val').value) || 1;
+    const uses = parseInt(document.getElementById('adm-promo-uses').value) || 10;
+
+    if(!code) return toast("Enter code name");
+
+    const r = await fetch('/api/admin/create_promo', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, code, type, val, uses })
+    });
+    const d = await r.json();
+    if(d.success) toast("Promo Code Created");
+}
+
+async function adminBanUser(banState) {
+    const uid = document.getElementById('adm-ban-id').value.trim();
+    if(!uid) return toast("Enter Telegram ID");
+    await fetch('/api/admin/ban_user', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, target_id: uid, ban: banState })
+    });
+    toast(banState ? "User Banned" : "User Unbanned");
+}
+
+async function adminGrantVip() {
+    const uid = document.getElementById('grant-vip-id').value.trim();
+    if(!uid) return toast("Enter Telegram ID");
+    await fetch('/api/admin/grant_vip', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, target_id: uid })
+    });
+    toast("VIP Granted to " + uid);
+}
+
+async function adminClearGallery() {
+    if(!confirm("Clear Public Gallery?")) return;
+    await fetch('/api/admin/clear_gallery', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID })
+    });
+    toast("Gallery Cleared");
+    loadAdminStats();
+}
+
+async function adminBroadcast() {
+    const t = document.getElementById('broadcast-msg').value.trim();
+    const photo = document.getElementById('broadcast-photo-url').value.trim();
+    if(!t) return toast("Enter message text");
+    await fetch('/api/admin/broadcast', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, text: t, photo_url: photo })
+    });
+    toast("Broadcast Sent");
+}
 </script>
 </body>
 </html>
@@ -768,14 +878,15 @@ def index():
 
 @app.route("/api/user_info", methods=["GET"])
 def get_user_info():
-    uid = request.args.get("user_id", 0)
+    uid = int(request.args.get("user_id", 0))
     u = get_or_create_user(uid)
     return jsonify(
         is_vip=u["is_vip"],
         bonus_generations=u["bonus_generations"],
         ref_count=len(u["invited_refs"]),
         banner=GLOBAL_BANNER,
-        used_today=u["used_today"]
+        used_today=u["used_today"],
+        banned=(uid in BANNED_USERS)
     )
 
 
@@ -784,7 +895,11 @@ def enhance_prompt():
     data = request.get_json(silent=True) or {}
     idea = str(data.get("prompt", "")).strip()
     style = str(data.get("style", "cinematic")).strip()
+    ratio = str(data.get("ratio", "1:1")).strip()
     user_id = int(data.get("user_id") or 0)
+
+    if user_id in BANNED_USERS:
+        return jsonify(error="Account Banned"), 403
 
     u = get_or_create_user(user_id)
     if not idea:
@@ -792,9 +907,14 @@ def enhance_prompt():
 
     daily_limit = 25 + u["bonus_generations"]
     if not u["is_vip"] and u["used_today"] >= daily_limit:
-        return jsonify(error="Дневной лимит исчерпан. Пригласите друзей или купите VIP!"), 403
+        return jsonify(error="Daily generation limit reached"), 403
 
-    system_prompt = f"You are an expert AI prompt engineer. Rewrite the user's idea into a highly detailed English prompt. Style: {style}. Return ONLY the final prompt, no explanations."
+    system_prompt = (
+        f"You are an expert prompt engineer. Transform the idea into two versions. "
+        f"1. A detailed English AI prompt formatted for image generators with aspect ratio --ar {ratio} and style {style}. "
+        f"2. A clean Russian description explaining the scene elements. "
+        f"Return JSON format strictly: {{\"en\": \"...\", \"ru\": \"...\"}}"
+    )
     encoded_system = urllib.parse.quote(system_prompt)
     encoded_idea = urllib.parse.quote(idea)
 
@@ -803,16 +923,89 @@ def enhance_prompt():
     try:
         resp = requests.get(api_url, timeout=20)
         if resp.status_code == 200:
-            enhanced = resp.text.strip().replace('"', '').replace("'", "")
+            raw = resp.text.strip()
+            try:
+                parsed = json.loads(raw)
+                prompt_en = parsed.get("en", raw)
+                prompt_ru = parsed.get("ru", raw)
+            except Exception:
+                prompt_en = f"{raw} --ar {ratio}"
+                prompt_ru = f"Русская версия: {idea}"
+
             STATS["total_generations"] += 1
             u["used_today"] += 1
-            add_log("GEN", user_id, f"[{style}] Идея: {idea[:80]}", f"Промпт: {enhanced[:120]}")
-            return jsonify(prompt=enhanced)
-        add_log("ERR", user_id, f"API Error {resp.status_code}", idea[:80])
-        return jsonify(error=f"API Error: {resp.status_code}"), 502
+            add_log("GEN", user_id, f"[{style} | {ratio}] Idea: {idea[:60]}", f"EN: {prompt_en[:80]}")
+            return jsonify(prompt_en=prompt_en, prompt_ru=prompt_ru)
+        return jsonify(error=f"API Error {resp.status_code}"), 502
     except Exception as e:
-        add_log("ERR", user_id, "Network Error", str(e)[:100])
         return jsonify(error=f"Network Error: {str(e)}"), 502
+
+
+@app.route("/api/image_to_prompt", methods=["POST"])
+def image_to_prompt():
+    data = request.get_json(silent=True) or {}
+    image_url = str(data.get("image_url", "")).strip()
+    ratio = str(data.get("ratio", "1:1")).strip()
+    user_id = int(data.get("user_id") or 0)
+
+    if user_id in BANNED_USERS:
+        return jsonify(error="Account Banned"), 403
+
+    if not image_url:
+        return jsonify(error="Empty Image URL"), 400
+
+    system_prompt = (
+        f"Describe this image concept in detail for AI generation. Format output as JSON strictly: "
+        f"{{\"en\": \"Detailed English prompt --ar {ratio}\", \"ru\": \"Описание изображения на русском\"}}"
+    )
+    encoded_system = urllib.parse.quote(system_prompt)
+    encoded_url = urllib.parse.quote(f"Image analysis for: {image_url}")
+
+    api_url = f"https://text.pollinations.ai/{encoded_url}?model=openai&system={encoded_system}"
+
+    try:
+        resp = requests.get(api_url, timeout=20)
+        if resp.status_code == 200:
+            raw = resp.text.strip()
+            try:
+                parsed = json.loads(raw)
+                return jsonify(prompt_en=parsed.get("en", raw), prompt_ru=parsed.get("ru", raw))
+            except Exception:
+                return jsonify(prompt_en=f"{raw} --ar {ratio}", prompt_ru="Анализ изображения завершен")
+        return jsonify(error="Analysis failed"), 502
+    except Exception as e:
+        return jsonify(error=str(e)), 502
+
+
+@app.route("/api/redeem_promo", methods=["POST"])
+def redeem_promo():
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code", "")).strip().upper()
+    user_id = int(data.get("user_id") or 0)
+
+    u = get_or_create_user(user_id)
+    if code not in PROMO_CODES:
+        return jsonify(error="Invalid promo code"), 404
+
+    promo = PROMO_CODES[code]
+    if code in u["used_promos"]:
+        return jsonify(error="Promo code already used"), 400
+
+    if promo["uses"] <= 0:
+        return jsonify(error="Promo code expired"), 400
+
+    promo["uses"] -= 1
+    u["used_promos"].append(code)
+
+    if promo["type"] == "vip":
+        u["is_vip"] = True
+        msg = "VIP Status Activated!"
+    else:
+        u["bonus_generations"] += promo["val"]
+        msg = f"+{promo['val']} Bonus Generations Added!"
+
+    add_log("PROMO", user_id, f"Activated Code: {code}")
+    return jsonify(success=True, message=msg)
 
 
 @app.route("/api/gallery", methods=["GET"])
@@ -829,7 +1022,7 @@ def add_gallery():
         PUBLIC_GALLERY.insert(0, {"prompt": prompt, "date": datetime.now().strftime("%d.%m %H:%M")})
         if len(PUBLIC_GALLERY) > MAX_GALLERY_SIZE:
             PUBLIC_GALLERY.pop()
-        add_log("GAL", user_id, "Публикация в галерею", prompt[:100])
+        add_log("GAL", user_id, "Published to Gallery", prompt[:80])
     return jsonify(success=True)
 
 
@@ -837,43 +1030,27 @@ def add_gallery():
 def api_buy_vip():
     data = request.get_json(silent=True) or {}
     user_id = int(data.get("user_id") or 0)
-    if not user_id:
-        return jsonify(error="Откройте приложение через Telegram"), 400
 
     try:
         resp = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/createInvoiceLink",
             json={
                 "title": "Fishka Studio VIP Access",
-                "description": "Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
+                "description": "Unlimited prompt generation access",
                 "payload": f"fishka_vip_{user_id}",
                 "provider_token": "",
                 "currency": "XTR",
-                "prices": [{"label": "VIP Unlimited Access", "amount": VIP_PRICE_STARS}]
+                "prices": [{"label": "VIP Access", "amount": VIP_PRICE_STARS}]
             },
             timeout=10
         ).json()
         if resp.get("ok") and resp.get("result"):
             return jsonify(invoice_url=resp["result"])
-    except Exception:
-        pass
-
-    try:
-        prices = [LabeledPrice(label="VIP Unlimited Access", amount=VIP_PRICE_STARS)]
-        bot.send_invoice(
-            user_id,
-            title="Fishka Studio VIP Access",
-            description="Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
-            invoice_payload=f"fishka_vip_{user_id}",
-            provider_token="",
-            currency="XTR",
-            prices=prices
-        )
-        return jsonify(sent_to_bot=True)
     except Exception as e:
         return jsonify(error=str(e)), 500
 
 
+# ADMIN API ENDPOINTS
 @app.route("/api/admin/stats", methods=["POST"])
 def admin_stats():
     data = request.get_json(silent=True) or {}
@@ -887,14 +1064,38 @@ def admin_stats():
     )
 
 
-@app.route("/api/admin/set_banner", methods=["POST"])
-def admin_set_banner():
-    global GLOBAL_BANNER
+@app.route("/api/admin/create_promo", methods=["POST"])
+def admin_create_promo():
     data = request.get_json(silent=True) or {}
     if int(data.get("admin_id", 0)) != ADMIN_ID:
         return jsonify(error="Access denied"), 403
-    GLOBAL_BANNER = str(data.get("banner", "")).strip()
-    add_log("ADMIN", ADMIN_ID, "Обновлен баннер", GLOBAL_BANNER or "(удален)")
+
+    code = str(data.get("code", "")).strip().upper()
+    ptype = str(data.get("type", "bonus")).strip()
+    val = int(data.get("val", 10))
+    uses = int(data.get("uses", 50))
+
+    PROMO_CODES[code] = {"type": ptype, "val": val, "uses": uses}
+    add_log("ADMIN", ADMIN_ID, f"Created Promo Code: {code}", f"Type: {ptype}, Val: {val}, Max Uses: {uses}")
+    return jsonify(success=True)
+
+
+@app.route("/api/admin/ban_user", methods=["POST"])
+def admin_ban_user():
+    data = request.get_json(silent=True) or {}
+    if int(data.get("admin_id", 0)) != ADMIN_ID:
+        return jsonify(error="Access denied"), 403
+
+    target_id = int(data.get("target_id", 0))
+    ban = bool(data.get("ban", True))
+
+    if ban:
+        BANNED_USERS.add(target_id)
+        add_log("BAN", target_id, "User Banned by Admin")
+    else:
+        BANNED_USERS.discard(target_id)
+        add_log("UNBAN", target_id, "User Unbanned by Admin")
+
     return jsonify(success=True)
 
 
@@ -906,7 +1107,7 @@ def admin_grant_vip():
     target_id = int(data.get("target_id", 0))
     u = get_or_create_user(target_id)
     u["is_vip"] = True
-    add_log("VIP", target_id, "VIP выдан администратором")
+    add_log("VIP", target_id, "VIP Granted by Admin")
     return jsonify(success=True)
 
 
@@ -916,61 +1117,35 @@ def admin_clear_gallery():
     if int(data.get("admin_id", 0)) != ADMIN_ID:
         return jsonify(error="Access denied"), 403
     PUBLIC_GALLERY.clear()
-    add_log("ADMIN", ADMIN_ID, "Галерея очищена")
+    add_log("ADMIN", ADMIN_ID, "Gallery Cleared")
     return jsonify(success=True)
 
 
 @app.route("/api/admin/broadcast", methods=["POST"])
 def admin_broadcast():
-    if request.content_type and "multipart/form-data" in request.content_type:
-        admin_id = int(request.form.get("admin_id", 0))
-        text = str(request.form.get("text", "")).strip()
-        photo_url = str(request.form.get("photo_url", "")).strip()
-        photo_file = request.files.get("photo")
-    else:
-        data = request.get_json(silent=True) or {}
-        admin_id = int(data.get("admin_id", 0))
-        text = str(data.get("text", "")).strip()
-        photo_url = str(data.get("photo_url", "")).strip()
-        photo_file = None
+    data = request.get_json(silent=True) or {}
+    admin_id = int(data.get("admin_id", 0))
+    text = str(data.get("text", "")).strip()
+    photo_url = str(data.get("photo_url", "")).strip()
 
     if admin_id != ADMIN_ID:
         return jsonify(error="Access denied"), 403
 
-    photo_bytes = None
-    photo_name = "photo.jpg"
-    if photo_file and photo_file.filename:
-        photo_bytes = photo_file.read()
-        photo_name = photo_file.filename
-
-    if not text and not photo_bytes and not photo_url:
-        return jsonify(error="Пустая рассылка"), 400
-
-    formatted_html = f"<b>Сообщение от администрации:</b>\n\n{html.escape(text)}" if text else None
-
+    formatted_html = f"<b>System Announcement:</b>\n\n{html.escape(text)}" if text else None
     sent = 0
-    failed = 0
+
     for uid in list(USERS_DB.keys()):
         try:
-            if photo_bytes:
-                bio = io.BytesIO(photo_bytes)
-                bio.name = photo_name
-                bot.send_photo(uid, bio, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
-            elif photo_url:
-                bot.send_photo(uid, photo_url, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
+            if photo_url:
+                bot.send_photo(uid, photo_url, caption=formatted_html, parse_mode="HTML")
             else:
                 bot.send_message(uid, formatted_html, parse_mode="HTML")
             sent += 1
         except Exception:
-            failed += 1
+            pass
 
-    add_log(
-        "BCAST",
-        ADMIN_ID,
-        f"Рассылка: отправлено {sent}, ошибок {failed}",
-        f"Фото: {'да' if (photo_bytes or photo_url) else 'нет'} | Текст: {text[:60]}"
-    )
-    return jsonify(success=True, sent=sent, failed=failed)
+    add_log("BCAST", ADMIN_ID, f"Broadcast Sent to {sent} Users")
+    return jsonify(success=True, sent=sent)
 
 
 @bot.message_handler(commands=["start"])
@@ -978,7 +1153,6 @@ def send_welcome(message):
     uid = message.from_user.id
     user = get_or_create_user(uid)
     args = message.text.split()
-    ref_info = ""
     if len(args) > 1 and args[1].startswith("ref_"):
         try:
             ref_id = int(args[1].replace("ref_", ""))
@@ -987,40 +1161,18 @@ def send_welcome(message):
                 referrer = get_or_create_user(ref_id)
                 referrer["invited_refs"].append(uid)
                 referrer["bonus_generations"] += 5
-                ref_info = f" (по реф-ссылке {ref_id})"
-                bot.send_message(
-                    ref_id,
-                    "🎉 По вашей ссылке зарегистрировался новый пользователь!\nВам начислено <b>+5 бонусных генераций</b>!",
-                    parse_mode="HTML"
-                )
+                bot.send_message(ref_id, "New user joined via your link! +5 Bonus Generations granted.")
         except Exception:
             pass
 
-    add_log("START", uid, f"Запуск бота @{message.from_user.username or 'без_ника'}{ref_info}")
+    add_log("START", uid, f"User Session Started: @{message.from_user.username or 'NoUsername'}")
 
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("Открыть Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
+    markup.add(InlineKeyboardButton("Open Fishka Studio", web_app=WebAppInfo(url=PUBLIC_URL)))
     bot.send_message(
         message.chat.id,
-        f"👋 Добро пожаловать в <b>Fishka Studio</b>!\n\n"
-        f"Ваш ID: <code>{uid}</code>\n\n"
-        f"✨ Создавайте качественные промпты для нейросетей.",
-        reply_markup=markup,
-        parse_mode="HTML"
-    )
-
-
-@bot.callback_query_handler(func=lambda call: call.data == "buy_vip")
-def send_vip_invoice(call):
-    prices = [LabeledPrice(label="VIP Unlimited Access", amount=VIP_PRICE_STARS)]
-    bot.send_invoice(
-        call.message.chat.id,
-        title="Fishka Studio VIP Access",
-        description="Бессрочный доступ к безлимитной генерации промптов в Fishka Studio",
-        invoice_payload="fishka_vip_payload",
-        provider_token="",
-        currency="XTR",
-        prices=prices
+        f"Welcome to <b>Fishka Studio</b>\n\nUser ID: <code>{uid}</code>\n\nAccess the prompt engine below.",
+        reply_markup=markup, parse_mode="HTML"
     )
 
 
@@ -1035,40 +1187,18 @@ def process_successful_payment(message):
     u = get_or_create_user(uid)
     u["is_vip"] = True
     STATS["total_stars_earned"] += VIP_PRICE_STARS
-    add_log("VIP", uid, f"Оплатил VIP за {VIP_PRICE_STARS} Stars ⭐")
-    bot.send_message(
-        message.chat.id,
-        f"🎉 Вам активирован <b>VIP доступ</b> с безлимитными генерациями!",
-        parse_mode="HTML"
-    )
+    add_log("VIP", uid, f"Purchased VIP for {VIP_PRICE_STARS} Stars")
+    bot.send_message(message.chat.id, "VIP Unlimited Access Activated!")
 
 
 @bot.message_handler(commands=["admin"])
 def admin_command(message):
     if message.from_user.id != ADMIN_ID:
-        bot.send_message(message.chat.id, "⛔ Доступ запрещен!")
+        bot.send_message(message.chat.id, "Access Denied.")
         return
     markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("📊 Статистика", callback_data="admin_stats"))
-    markup.add(InlineKeyboardButton("🚀 Открыть WebApp (Админ)", web_app=WebAppInfo(url=f"{PUBLIC_URL}?admin=1")))
-    bot.send_message(message.chat.id, "👑 <b>Панель Администратора</b>\nВыберите действие:", reply_markup=markup, parse_mode="HTML")
-
-
-@bot.callback_query_handler(func=lambda call: call.data.startswith("admin_"))
-def admin_callback(call):
-    if call.from_user.id != ADMIN_ID:
-        bot.answer_callback_query(call.id, "⛔ Отказано в доступе", show_alert=True)
-        return
-    if call.data == "admin_stats":
-        msg = (
-            f"📊 <b>Статистика Fishka Studio</b>\n\n"
-            f"👥 Пользователей: {len(USERS_DB)}\n"
-            f"⚡ Всего генераций: {STATS['total_generations']}\n"
-            f"⭐ Заработано звезд: {STATS['total_stars_earned']} XTR\n"
-            f"🖼 Элементов в галерее: {len(PUBLIC_GALLERY)}"
-        )
-        bot.send_message(call.message.chat.id, msg, parse_mode="HTML")
-        bot.answer_callback_query(call.id)
+    markup.add(InlineKeyboardButton("Open Admin App", web_app=WebAppInfo(url=f"{PUBLIC_URL}?admin=1")))
+    bot.send_message(message.chat.id, "Admin Panel Access Granted.", reply_markup=markup)
 
 
 def run_bot():
