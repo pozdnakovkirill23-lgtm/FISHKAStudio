@@ -13,12 +13,12 @@ import urllib.parse
 import json
 import requests
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify, render_template_string, send_from_directory
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, LabeledPrice, PreCheckoutQuery
 
 # CONFIG
-TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
+TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udW"  # Set BOT_TOKEN in hosting environment
 PUBLIC_URL = "https://fishkastudio.onrender.com"
 ADMIN_ID = 5339449228
 VIP_PRICE_STARS = 10
@@ -26,6 +26,10 @@ VIP_PRICE_STARS = 10
 logging.basicConfig(level=logging.INFO)
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+ALLOWED_IMAGE_MIMES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 
 # DATA STORES
 PUBLIC_GALLERY = []
@@ -284,6 +288,11 @@ select { appearance: none; cursor: pointer; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .icon { width: 16px; height: 16px; fill: currentColor; vertical-align: middle; }
+
+.image-preview { margin:10px 0; padding:8px; border:1px solid rgba(255,255,255,.12); border-radius:12px; }
+.image-preview img { display:block; max-width:100%; max-height:220px; margin:auto; border-radius:8px; object-fit:contain; }
+#snow-canvas { transform: translateZ(0); }
+@media (prefers-reduced-motion: reduce) { .parallax-ambient { transition:none; } }
 .hidden { display: none !important; }
 </style>
 </head>
@@ -303,6 +312,7 @@ select { appearance: none; cursor: pointer; }
             </div>
         </div>
         <div style="display:flex; gap:8px;">
+            <button class="header-btn" id="lang-btn" onclick="toggleLanguage()">RU</button>
             <button class="header-btn" id="music-btn" onclick="toggleMusic()">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
                 <span>MUSIC</span>
@@ -364,7 +374,10 @@ select { appearance: none; cursor: pointer; }
         <div class="panel">
             <div class="section-head"><h2>Image to Prompt</h2></div>
             <p style="font-size:12px; color:var(--text-muted); margin-top:0;">Upload an image to reverse engineer its prompt details.</p>
-            <input type="text" id="img-url-input" placeholder="Paste Image URL..." style="margin-bottom:10px;">
+            <input type="file" id="generator-image-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="previewSelectedImage('generator-image-file','generator-image-preview')">
+            <button class="btn-secondary" type="button" onclick="document.getElementById('generator-image-file').click()">Choose photo from device</button>
+            <div id="generator-image-preview" class="image-preview hidden"></div>
+            <input type="text" id="img-url-input" placeholder="Or paste Image URL..." style="margin:10px 0;">
             <button class="btn-secondary" onclick="generateFromImage()">Analyze Image & Generate Prompt</button>
         </div>
 
@@ -497,7 +510,10 @@ select { appearance: none; cursor: pointer; }
         <div class="panel">
             <div class="section-head"><h2>Broadcast Message</h2></div>
             <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:10px;" placeholder="Message text..."></textarea>
-            <input type="text" id="broadcast-photo-url" placeholder="Optional Photo URL" style="margin-bottom:10px;">
+            <input type="file" id="broadcast-photo-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="previewSelectedImage('broadcast-photo-file','broadcast-photo-preview')">
+            <button class="btn-secondary" type="button" onclick="document.getElementById('broadcast-photo-file').click()">Choose notification photo</button>
+            <div id="broadcast-photo-preview" class="image-preview hidden"></div>
+            <input type="text" id="broadcast-photo-url" placeholder="Or optional Photo URL" style="margin:10px 0;">
             <button class="btn-primary" onclick="adminBroadcast()">Send Broadcast</button>
         </div>
 
@@ -533,45 +549,193 @@ if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').classList.remove('hidden');
 }
 
-/* PARALLAX & SNOW CANVAS */
-let mouseX = 0, mouseY = 0;
-window.addEventListener('mousemove', (e) => {
-    mouseX = (e.clientX / window.innerWidth - 0.5) * 35;
-    mouseY = (e.clientY / window.innerHeight - 0.5) * 35;
-    document.getElementById('parallax').style.setProperty('--px', mouseX + 'px');
-    document.getElementById('parallax').style.setProperty('--py', mouseY + 'px');
-});
+/* MULTI-LAYER PARALLAX SNOW */
+let mouseX = 0, mouseY = 0, targetX = 0, targetY = 0;
+function moveParallax(clientX, clientY) {
+    targetX = (clientX / window.innerWidth - .5) * 42;
+    targetY = (clientY / window.innerHeight - .5) * 42;
+}
+window.addEventListener('mousemove', e => moveParallax(e.clientX, e.clientY), {passive:true});
+window.addEventListener('touchmove', e => {
+    if (e.touches[0]) moveParallax(e.touches[0].clientX, e.touches[0].clientY);
+}, {passive:true});
 
 const canvas = document.getElementById('snow-canvas');
 const ctx = canvas.getContext('2d');
 let flakes = [];
-function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
-resizeCanvas(); window.addEventListener('resize', resizeCanvas);
-
+function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    initFlakes();
+}
 function initFlakes() {
     flakes = [];
-    for (let i = 0; i < 65; i++) {
+    const count = Math.min(150, Math.floor(window.innerWidth / 5));
+    for (let i=0; i<count; i++) {
+        const depth = Math.random();
         flakes.push({
-            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
-            r: Math.random() * 1.8 + 0.5, s: Math.random() * 0.6 + 0.3,
-            drift: Math.random() * 0.4 - 0.2, opacity: Math.random() * 0.6 + 0.3
+            x:Math.random()*window.innerWidth, y:Math.random()*window.innerHeight,
+            r:.6 + depth*2.6, speed:.35 + depth*1.65,
+            drift:(Math.random()-.5)*.55, depth,
+            opacity:.18 + depth*.62, phase:Math.random()*Math.PI*2
         });
     }
 }
-initFlakes();
-
 function drawSnow() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const offsetX = mouseX * 0.05;
-    flakes.forEach(f => {
-        ctx.beginPath(); ctx.arc(f.x + offsetX, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,255,255,${f.opacity})`; ctx.fill();
-        f.y += f.s; f.x += f.drift;
-        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
-    });
+    const w=window.innerWidth, h=window.innerHeight;
+    mouseX += (targetX-mouseX)*.045; mouseY += (targetY-mouseY)*.045;
+    ctx.clearRect(0,0,w,h);
+    const ambient=document.getElementById('parallax');
+    ambient.style.setProperty('--px', mouseX*.35+'px');
+    ambient.style.setProperty('--py', mouseY*.35+'px');
+    for (const f of flakes) {
+        const parallax=f.depth*1.15;
+        const x=f.x + mouseX*parallax;
+        const y=f.y + mouseY*parallax*.45;
+        ctx.beginPath(); ctx.arc(x,y,f.r,0,Math.PI*2);
+        ctx.fillStyle=`rgba(235,245,255,${f.opacity})`; ctx.fill();
+        f.y += f.speed; f.x += f.drift + Math.sin(f.phase += .008)*.12;
+        if(f.y>h+8){f.y=-8;f.x=Math.random()*w;}
+        if(f.x>w+10)f.x=-10; else if(f.x<-10)f.x=w+10;
+    }
     requestAnimationFrame(drawSnow);
 }
+resizeCanvas(); window.addEventListener('resize',resizeCanvas,{passive:true});
 drawSnow();
+
+/* FULL UI LANGUAGE SWITCH */
+let currentLanguage = localStorage.getItem('fishka_language') || 'ru';
+const translations = {
+ ru: {
+  'lang-btn':'EN','music-label':'МУЗЫКА','ban':'ЗАБЛОКИРОВАН',
+  'account':'Статус аккаунта','referrals':'Рефералы / Бонус','standard':'Обычный',
+  'style':'Стиль изображения','ratio':'Формат изображения','source':'Идея','source-placeholder':'Опиши свою идею или сцену...','style':'Визуальный стиль','ratio':'Соотношение сторон',
+  'image-title':'Фото в промпт','image-help':'Загрузи изображение, чтобы создать описание для генерации.',
+  'choose-image':'Выбрать фото','image-url':'Или вставить ссылку на фото...','analyze-image':'Анализировать фото и создать промпт',
+  'config':'Настройки генерации','goal-image':'Промпт для генерации изображения','goal-character':'Концепт персонажа','goal-logo':'Логотип и брендинг',
+  'generate':'Создать промпт','random':'Случайная идея','loading':'Создаём два варианта промпта...',
+  'outputs':'Результат генерации','copy':'Копировать английский промпт','publish':'Опубликовать в галерее',
+  'gallery':'Галерея','refresh':'Обновить','profile':'Профиль','vip':'Безлимитный VIP-доступ',
+  'vip-desc':'Безлимитная генерация без дневных ограничений и приоритетная обработка.',
+  'buy-vip':'Купить VIP (10 звёзд)','promo':'Активировать промокод','promo-placeholder':'Введи промокод...',
+  'activate':'Активировать','ref-program':'Реферальная программа','ref-desc':'Приглашай пользователей и получай +5 генераций за каждого!',
+  'copy-ref':'Копировать ссылку','admin':'Админ-панель','admin-title':'Центр управления',
+  'users':'Пользователи','generations':'Генерации','stars':'Звёзды','refresh-stats':'Обновить статистику',
+  'clear-gallery':'Очистить галерею','create-promo':'Создать промокод','promo-name':'НАЗВАНИЕ ПРОМОКОДА',
+  'bonus-option':'Бонусные генерации (+)','vip-option':'Выдать VIP','reward':'Размер награды (например, 10)',
+  'max-uses':'Максимум активаций (например, 50)','create':'Создать промокод','ban-system':'Блокировка пользователей',
+  'telegram-id':'Telegram ID пользователя','ban-user':'Заблокировать','unban-user':'Разблокировать',
+  'grant-vip':'Выдать VIP','broadcast':'Рассылка уведомлений','message':'Текст сообщения...',
+  'choose-broadcast-photo':'Выбрать фото для уведомления','photo-url':'Или ссылка на фото (необязательно)',
+  'send-broadcast':'Отправить рассылку','logs':'Журнал действий','engine':'Генератор'
+ },
+ en: {
+  'lang-btn':'RU','music-label':'MUSIC','ban':'BANNED',
+  'account':'Account Status','referrals':'Referrals / Bonus','standard':'Standard',
+  'style':'Visual Style','ratio':'Aspect Ratio','source':'Source Concept','source-placeholder':'Type your idea or describe a scene...','style':'Visual Style','ratio':'Aspect Ratio',
+  'image-title':'Image to Prompt','image-help':'Upload an image to create a detailed generation prompt.',
+  'choose-image':'Choose photo','image-url':'Or paste Image URL...','analyze-image':'Analyze Image & Generate Prompt',
+  'config':'Execution Config','goal-image':'Image Generation Prompt','goal-character':'Character Concept Sheet','goal-logo':'Logo & Branding Design',
+  'generate':'Generate Prompt Engine','random':'Random Idea Preset','loading':'Constructing Dual Prompt...',
+  'outputs':'Generated Outputs','copy':'Copy English Prompt','publish':'Publish to Public Gallery',
+  'gallery':'Public Gallery','refresh':'Refresh','profile':'Profile','vip':'VIP Unlimited Access',
+  'vip-desc':'Unlock unlimited generations without daily limits and priority server processing.',
+  'buy-vip':'Purchase VIP Status (10 Stars)','promo':'Redeem Promo Code','promo-placeholder':'Enter promo code...',
+  'activate':'Activate Code','ref-program':'Referral Program','ref-desc':'Invite users and receive +5 bonus generations for each user!',
+  'copy-ref':'Copy Referral Link','admin':'Admin','admin-title':'Admin Control Center',
+  'users':'Users','generations':'Generations','stars':'Stars','refresh-stats':'Refresh Admin Stats',
+  'clear-gallery':'Clear Public Gallery','create-promo':'Create Promo Code','promo-name':'PROMO CODE NAME',
+  'bonus-option':'Bonus Generations (+Gens)','vip-option':'VIP Status Grant','reward':'Reward Value (e.g. 10)',
+  'max-uses':'Max Activations Count (e.g. 50)','create':'Create Promo Code','ban-system':'User Ban System',
+  'telegram-id':'Telegram User ID','ban-user':'Ban User','unban-user':'Unban User',
+  'grant-vip':'Grant VIP Status','broadcast':'Broadcast Message','message':'Message text...',
+  'choose-broadcast-photo':'Choose notification photo','photo-url':'Or optional Photo URL',
+  'send-broadcast':'Send Broadcast','logs':'Activity Logs','engine':'Engine'
+ }
+};
+function applyLanguage() {
+ const d=translations[currentLanguage];
+ const set=(sel,key)=>{const el=document.querySelector(sel);if(el&&d[key])el.textContent=d[key];};
+ set('#lang-btn','lang-btn'); set('#music-btn span','music-label'); set('#ban-indicator','ban');
+ set('.user-status-card > div:first-child > div:first-child','account');
+ set('.user-status-card > div:last-child > div:first-child','referrals');
+ set('#user-status-badge','standard');
+ set('#tab-generator .panel:nth-child(1) .section-head h2','source');
+ document.getElementById('prompt').placeholder=d['source-placeholder'];
+ set('#tab-generator .panel:nth-child(2) .section-head h2','image-title');
+ set('#tab-generator .panel:nth-child(2) p','image-help');
+ set('#tab-generator .panel:nth-child(2) button:first-of-type','choose-image');
+ document.getElementById('img-url-input').placeholder=d['image-url'];
+ set('#tab-generator .panel:nth-child(2) button:last-of-type','analyze-image');
+ set('#tab-generator .panel:nth-child(3) .section-head h2','config');
+ const goals=document.querySelectorAll('#goal option'); ['goal-image','goal-character','goal-logo'].forEach((k,i)=>{if(goals[i])goals[i].textContent=d[k];});
+ set('#btn-enhance','generate'); set('#tab-generator .panel:nth-child(3) button.btn-secondary','random');
+ set('#loader span','loading'); set('#result-panel .section-head h2','outputs');
+ set('#result-panel .btn-primary','copy'); set('#result-panel .btn-secondary','publish');
+ set('#tab-gallery .section-head h2','gallery'); set('#tab-gallery .section-head button','refresh');
+ set('#tab-profile .panel:nth-child(1) .section-head h2','vip'); set('#tab-profile .panel:nth-child(1) p','vip-desc');
+ set('#tab-profile .panel:nth-child(1) button','buy-vip'); set('#tab-profile .panel:nth-child(2) .section-head h2','promo');
+ document.getElementById('promo-input').placeholder=d['promo-placeholder']; set('#tab-profile .panel:nth-child(2) button','activate');
+ set('#tab-profile .panel:nth-child(3) .section-head h2','ref-program'); set('#tab-profile .panel:nth-child(3) p','ref-desc');
+ set('#tab-profile .panel:nth-child(3) button','copy-ref');
+ set('#tab-admin .panel:nth-child(1) .section-head h2','admin-title');
+ const statLabels=document.querySelectorAll('#tab-admin .panel:nth-child(1) [style*="text-transform:uppercase"]');
+ ['users','generations','stars'].forEach((k,i)=>{if(statLabels[i])statLabels[i].textContent=d[k];});
+ set('#tab-admin .panel:nth-child(1) .btn-secondary','refresh-stats'); set('#tab-admin .panel:nth-child(1) .btn-danger','clear-gallery');
+ set('#tab-admin .panel:nth-child(2) .section-head h2','create-promo');
+ document.getElementById('adm-promo-code').placeholder=d['promo-name'];
+ document.querySelector('#adm-promo-type option[value="bonus"]').textContent=d['bonus-option'];
+ document.querySelector('#adm-promo-type option[value="vip"]').textContent=d['vip-option'];
+ document.getElementById('adm-promo-val').placeholder=d['reward']; document.getElementById('adm-promo-uses').placeholder=d['max-uses'];
+ set('#tab-admin .panel:nth-child(2) button','create');
+ set('#tab-admin .panel:nth-child(3) .section-head h2','ban-system'); document.getElementById('adm-ban-id').placeholder=d['telegram-id'];
+ document.querySelector('#tab-admin .panel:nth-child(3) .btn-danger').textContent=d['ban-user'];
+ document.querySelector('#tab-admin .panel:nth-child(3) .btn-secondary').textContent=d['unban-user'];
+ set('#tab-admin .panel:nth-child(4) .section-head h2','grant-vip'); document.getElementById('grant-vip-id').placeholder=d['telegram-id'];
+ set('#tab-admin .panel:nth-child(4) button','grant-vip');
+ set('#tab-admin .panel:nth-child(5) .section-head h2','broadcast'); document.getElementById('broadcast-msg').placeholder=d['message'];
+ set('#tab-admin .panel:nth-child(5) button:first-of-type','choose-broadcast-photo');
+ document.getElementById('broadcast-photo-url').placeholder=d['photo-url'];
+ set('#tab-admin .panel:nth-child(5) button:last-of-type','send-broadcast');
+ set('#tab-admin .panel:nth-child(6) .section-head h2','logs');
+ const chips=document.querySelectorAll('.chips-label');
+ if(chips[0])chips[0].textContent=d.style;
+ if(chips[1])chips[1].textContent=d.ratio;
+ const styleNames=currentLanguage==='ru'?['Кинематографичный','Реализм','Аниме','Фэнтези','3D-рендер']:['Cinematic','Realistic','Anime','Fantasy','3D Render'];
+ document.querySelectorAll('#styles .chip').forEach((el,i)=>{if(styleNames[i])el.textContent=styleNames[i];});
+ const outputTitles=currentLanguage==='ru'?['Английский промпт (для ИИ)','Русский перевод и детали']:['English Prompt (Ready for AI)','Russian Translation & Details'];
+ document.querySelectorAll('#result-panel .output-title').forEach((el,i)=>{if(outputTitles[i])el.textContent=outputTitles[i];});
+ const staticText={
+  'ru':[['#tab-generator .panel:nth-child(1) .section-head h2','Идея'],['#tab-generator .panel:nth-child(3) .section-head h2','Настройки генерации'],['#tab-gallery .section-head h2','Публичная галерея'],['#tab-profile .panel:nth-child(1) .section-head h2','VIP без ограничений'],['#tab-profile .panel:nth-child(2) .section-head h2','Промокод'],['#tab-profile .panel:nth-child(3) .section-head h2','Реферальная программа'],['#tab-admin .panel:nth-child(3) .section-head h2','Блокировка пользователей'],['#tab-admin .panel:nth-child(4) .section-head h2','Выдать VIP'],['#tab-admin .panel:nth-child(5) .section-head h2','Рассылка уведомлений'],['#tab-admin .panel:nth-child(6) .section-head h2','Журнал действий']],
+  'en':[['#tab-generator .panel:nth-child(1) .section-head h2','Source Concept'],['#tab-generator .panel:nth-child(3) .section-head h2','Execution Config'],['#tab-gallery .section-head h2','Public Gallery'],['#tab-profile .panel:nth-child(1) .section-head h2','VIP Unlimited Access'],['#tab-profile .panel:nth-child(2) .section-head h2','Redeem Promo Code'],['#tab-profile .panel:nth-child(3) .section-head h2','Referral Program'],['#tab-admin .panel:nth-child(3) .section-head h2','User Ban System'],['#tab-admin .panel:nth-child(4) .section-head h2','Grant VIP Status'],['#tab-admin .panel:nth-child(5) .section-head h2','Broadcast Message'],['#tab-admin .panel:nth-child(6) .section-head h2','Activity Logs']]
+ };
+ staticText[currentLanguage].forEach(([sel,val])=>{const el=document.querySelector(sel);if(el)el.textContent=val;});
+ ['nav-gen','nav-gal','nav-prof','nav-adm'].forEach((id,i)=>{const el=document.getElementById(id);if(el)el.textContent=[d.engine,d.gallery,d.profile,d.admin][i];});
+ document.documentElement.lang=currentLanguage;
+ localStorage.setItem('fishka_language',currentLanguage);
+}
+function toggleLanguage(){currentLanguage=currentLanguage==='ru'?'en':'ru';applyLanguage();updateNavSlider(currentTabIdx);}
+function previewSelectedImage(inputId, previewId) {
+ const file=document.getElementById(inputId).files[0], box=document.getElementById(previewId);
+ if(!file){box.classList.add('hidden');box.innerHTML='';return;}
+ if(!file.type.startsWith('image/')){toast('Please choose an image file');return;}
+ if(file.size>8*1024*1024){toast('Maximum image size is 8 MB');return;}
+ const reader=new FileReader();
+ reader.onload=()=>{box.innerHTML=`<img src="${reader.result}" alt="Selected image"><div style="text-align:center;font-size:11px;color:var(--text-muted);margin-top:6px">${escapeHtml(file.name)}</div>`;box.classList.remove('hidden');};
+ reader.readAsDataURL(file);
+}
+async function uploadImage(file) {
+ const fd=new FormData(); fd.append('image',file);
+ const response=await fetch('/api/upload_image?user_id='+encodeURIComponent(currentUserId),{method:'POST',body:fd});
+ const data=await response.json();
+ if(!response.ok||!data.url)throw new Error(data.error||'Image upload failed');
+ return data.url;
+}
+applyLanguage();
 
 /* MUSIC PLAYER (Silent Night Melody Web Audio API) */
 let audioCtx = null, musicInterval = null, musicPlaying = false;
@@ -737,32 +901,24 @@ async function enhancePrompt() {
 }
 
 async function generateFromImage() {
-    const url = document.getElementById('img-url-input').value.trim();
-    if (!url) return toast("Provide an image URL first");
-
-    document.getElementById('loader').style.display = 'block';
+    const file=document.getElementById('generator-image-file').files[0];
+    let url=document.getElementById('img-url-input').value.trim();
+    if(!file&&!url) return toast(currentLanguage==='ru'?'Выбери фото или вставь ссылку':'Choose a photo or paste a URL');
+    document.getElementById('loader').style.display='block';
     document.getElementById('result-panel').classList.add('hidden');
-
     try {
-        const r = await fetch('/api/image_to_prompt', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ image_url: url, ratio: selectedRatio, user_id: currentUserId })
-        });
-        const d = await r.json();
-        if (d.prompt_en) {
-            document.getElementById('result-text-en').textContent = d.prompt_en;
-            document.getElementById('result-text-ru').textContent = d.prompt_ru;
+        if(file) url=await uploadImage(file);
+        const r=await fetch('/api/image_to_prompt',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({image_url:url,ratio:selectedRatio,user_id:currentUserId})});
+        const d=await r.json();
+        if(d.prompt_en){
+            document.getElementById('result-text-en').textContent=d.prompt_en;
+            document.getElementById('result-text-ru').textContent=d.prompt_ru;
             document.getElementById('result-panel').classList.remove('hidden');
-            toast("Reverse Prompt Created");
-        } else {
-            toast(d.error || "Image analysis failed");
-        }
-    } catch(e) {
-        toast("Error processing image");
-    } finally {
-        document.getElementById('loader').style.display = 'none';
-    }
+            toast(currentLanguage==='ru'?'Промпт создан':'Prompt created');
+        } else toast(d.error||(currentLanguage==='ru'?'Не удалось проанализировать фото':'Image analysis failed'));
+    } catch(e){toast(e.message||'Error processing image');}
+    finally{document.getElementById('loader').style.display='none';}
 }
 
 function copyEnglishResult() {
@@ -919,19 +1075,48 @@ async function adminClearGallery() {
 }
 
 async function adminBroadcast() {
-    const t = document.getElementById('broadcast-msg').value.trim();
-    const photo = document.getElementById('broadcast-photo-url').value.trim();
-    if(!t) return toast("Enter message text");
-    await fetch('/api/admin/broadcast', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID, text: t, photo_url: photo })
-    });
-    toast("Broadcast Sent");
+    const message=document.getElementById('broadcast-msg').value.trim();
+    const file=document.getElementById('broadcast-photo-file').files[0];
+    const photoUrl=document.getElementById('broadcast-photo-url').value.trim();
+    if(!message&&!file&&!photoUrl)return toast(currentLanguage==='ru'?'Добавь текст или фото':'Add message text or a photo');
+    try {
+        let uploadedPhoto='';
+        if(file) uploadedPhoto=await uploadImage(file);
+        const r=await fetch('/api/admin/broadcast',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({admin_id:currentUserId||ADMIN_ID,text:message,photo_url:photoUrl,photo_path:uploadedPhoto})});
+        const d=await r.json();
+        if(!r.ok||!d.success)throw new Error(d.error||'Broadcast failed');
+        toast((currentLanguage==='ru'?'Отправлено: ':'Sent: ')+d.sent);
+    } catch(e){toast(e.message||'Broadcast error');}
 }
+
 </script>
 </body>
 </html>
 """
+
+
+@app.route("/api/upload_image", methods=["POST"])
+def upload_image():
+    user_id = int(request.form.get("user_id") or request.args.get("user_id") or 0)
+    if user_id in BANNED_USERS:
+        return jsonify(error="Account Banned"), 403
+    image = request.files.get("image")
+    if not image or not image.filename:
+        return jsonify(error="No image selected"), 400
+    ext = ALLOWED_IMAGE_MIMES.get(image.mimetype)
+    if not ext:
+        return jsonify(error="Unsupported image type. Use JPG, PNG, WEBP or GIF."), 415
+    import uuid
+    filename = f"{uuid.uuid4().hex}{ext}"
+    destination = os.path.join(UPLOAD_DIR, filename)
+    image.save(destination)
+    return jsonify(success=True, url=f"{PUBLIC_URL}/uploads/{filename}", filename=filename)
+
+
+@app.route("/uploads/<path:filename>")
+def uploaded_image(filename):
+    return send_from_directory(UPLOAD_DIR, filename, max_age=86400)
 
 
 @app.route("/")
@@ -1188,27 +1373,37 @@ def admin_clear_gallery():
 def admin_broadcast():
     data = request.get_json(silent=True) or {}
     admin_id = int(data.get("admin_id", 0))
-    text = str(data.get("text", "")).strip()
+    message_text = str(data.get("text", "")).strip()
     photo_url = str(data.get("photo_url", "")).strip()
+    photo_path = str(data.get("photo_path", "")).strip()
 
     if admin_id != ADMIN_ID:
         return jsonify(error="Access denied"), 403
+    if not message_text and not photo_url and not photo_path:
+        return jsonify(error="Message or photo required"), 400
 
-    formatted_html = f"<b>System Announcement:</b>\n\n{html.escape(text)}" if text else None
+    caption = f"<b>System Announcement:</b>\\n\\n{html.escape(message_text)}" if message_text else None
     sent = 0
-
     for uid in list(USERS_DB.keys()):
         try:
-            if photo_url:
-                bot.send_photo(uid, photo_url, caption=formatted_html, parse_mode="HTML")
+            if photo_path:
+                filename = os.path.basename(urllib.parse.urlparse(photo_path).path)
+                local_path = os.path.join(UPLOAD_DIR, filename)
+                if not os.path.isfile(local_path):
+                    continue
+                with open(local_path, "rb") as photo_file:
+                    bot.send_photo(uid, photo_file, caption=caption, parse_mode="HTML" if caption else None)
+            elif photo_url:
+                bot.send_photo(uid, photo_url, caption=caption, parse_mode="HTML" if caption else None)
             else:
-                bot.send_message(uid, formatted_html, parse_mode="HTML")
+                bot.send_message(uid, caption, parse_mode="HTML")
             sent += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.warning("Broadcast failed for user %s: %s", uid, exc)
 
     add_log("BCAST", ADMIN_ID, f"Broadcast Sent to {sent} Users")
     return jsonify(success=True, sent=sent)
+
 
 
 @bot.message_handler(commands=["start"])
