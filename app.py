@@ -1,5 +1,5 @@
 """
-FISHKA STUDIO — Winter Edition Engine (Parallax Snow, Music, Dual Prompt & Promo System)
+FISHKA STUDIO — Winter Edition Engine (Parallax Snow, i18n RU/EN, Direct Photo Upload, Promo & Ban System)
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
 """
@@ -11,14 +11,15 @@ import threading
 import logging
 import urllib.parse
 import json
+import base64
 import requests
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template_string, send_from_directory
+from flask import Flask, request, jsonify, render_template_string
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, LabeledPrice, PreCheckoutQuery
 
 # CONFIG
-TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udW"  # Set BOT_TOKEN in hosting environment
+TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
 PUBLIC_URL = "https://fishkastudio.onrender.com"
 ADMIN_ID = 5339449228
 VIP_PRICE_STARS = 10
@@ -26,10 +27,6 @@ VIP_PRICE_STARS = 10
 logging.basicConfig(level=logging.INFO)
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
-UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-ALLOWED_IMAGE_MIMES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 
 # DATA STORES
 PUBLIC_GALLERY = []
@@ -109,15 +106,15 @@ body {
     overflow-x: hidden; position: relative;
 }
 
-/* PARALLAX SNOW & AMBIENT BG */
+/* PARALLAX SNOW & AMBIENT LAYER */
 #snow-canvas {
     position: fixed; inset: 0; width: 100%; height: 100%;
-    pointer-events: none; z-index: 0; opacity: 0.75;
+    pointer-events: none; z-index: 0; opacity: 0.8;
 }
 .parallax-ambient {
-    position: fixed; inset: -40px;
+    position: fixed; inset: -50px;
     background: 
-        radial-gradient(circle at calc(30% + var(--px, 0px)) calc(20% + var(--py, 0px)), rgba(212, 175, 55, 0.07) 0%, transparent 45%),
+        radial-gradient(circle at calc(30% + var(--px, 0px)) calc(20% + var(--py, 0px)), rgba(212, 175, 55, 0.08) 0%, transparent 45%),
         radial-gradient(circle at calc(70% - var(--px, 0px)) calc(80% - var(--py, 0px)), rgba(30, 58, 138, 0.15) 0%, transparent 50%);
     pointer-events: none; z-index: -1; transition: transform 0.1s ease-out;
 }
@@ -142,10 +139,11 @@ body {
 .logo-text h1 { margin: 0; font-size: 17px; font-weight: 700; font-family: 'Playfair Display', serif; letter-spacing: 0.5px; }
 .logo-text span { font-size: 9px; color: var(--gold); text-transform: uppercase; letter-spacing: 2.5px; font-weight: 600; }
 
+.header-controls { display: flex; gap: 6px; }
 .header-btn {
     background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 8px; padding: 6px 12px; font-size: 11px; font-weight: 600;
-    color: var(--text-main); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 6px;
+    border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600;
+    color: var(--text-main); cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 4px;
 }
 .header-btn.active { border-color: var(--gold); color: var(--gold); background: rgba(212, 175, 55, 0.1); }
 
@@ -212,6 +210,15 @@ select { appearance: none; cursor: pointer; }
 .mic-btn:hover, .mic-btn.active { color: var(--gold); border-color: var(--gold); background: rgba(212, 175, 55, 0.15); }
 .mic-btn.active { animation: pulseMic 1.2s infinite alternate; }
 @keyframes pulseMic { 0% { transform: scale(1); } 100% { transform: scale(1.08); } }
+
+/* FILE UPLOAD BOX */
+.file-drop-area {
+    border: 1px dashed rgba(212, 175, 55, 0.3); background: rgba(0,0,0,0.25);
+    border-radius: 12px; padding: 16px; text-align: center; cursor: pointer;
+    transition: all 0.2s ease; margin-bottom: 12px; position: relative;
+}
+.file-drop-area:hover { border-color: var(--gold); background: rgba(212, 175, 55, 0.05); }
+.preview-img { width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); margin-top: 10px; }
 
 /* CHIPS & RATIOS */
 .chips-label { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
@@ -288,11 +295,6 @@ select { appearance: none; cursor: pointer; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .icon { width: 16px; height: 16px; fill: currentColor; vertical-align: middle; }
-
-.image-preview { margin:10px 0; padding:8px; border:1px solid rgba(255,255,255,.12); border-radius:12px; }
-.image-preview img { display:block; max-width:100%; max-height:220px; margin:auto; border-radius:8px; object-fit:contain; }
-#snow-canvas { transform: translateZ(0); }
-@media (prefers-reduced-motion: reduce) { .parallax-ambient { transition:none; } }
 .hidden { display: none !important; }
 </style>
 </head>
@@ -308,14 +310,16 @@ select { appearance: none; cursor: pointer; }
             <div class="logo-mark">F</div>
             <div class="logo-text">
                 <h1>FISHKA STUDIO</h1>
-                <span>WINTER ENGINE</span>
+                <span>PROMPT ENGINE</span>
             </div>
         </div>
-        <div style="display:flex; gap:8px;">
-            <button class="header-btn" id="lang-btn" onclick="toggleLanguage()">RU</button>
+        <div class="header-controls">
+            <button class="header-btn" id="lang-btn" onclick="toggleLanguage()">
+                <span id="lang-label">RU / EN</span>
+            </button>
             <button class="header-btn" id="music-btn" onclick="toggleMusic()">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
-                <span>MUSIC</span>
+                <span data-i18n="music">MUSIC</span>
             </button>
             <div id="ban-indicator" class="hidden" style="font-size:10px; font-weight:700; color:var(--danger); border:1px solid var(--danger); padding:4px 8px; border-radius:6px;">BANNED</div>
         </div>
@@ -324,11 +328,11 @@ select { appearance: none; cursor: pointer; }
     <!-- STATUS CARD -->
     <div class="user-status-card">
         <div>
-            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;">Account Status</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;" data-i18n="account_status">Account Status</div>
             <div id="user-status-badge" class="regular-badge">Standard</div>
         </div>
         <div style="text-align:right;">
-            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;">Referrals / Bonus</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-bottom:4px; font-weight:600; text-transform:uppercase;" data-i18n="refs_bonus">Referrals / Bonus</div>
             <div style="font-weight:700; font-size:13px; font-family:'JetBrains Mono', monospace;" id="user-ref-count">0 (0 bonus)</div>
         </div>
     </div>
@@ -337,29 +341,29 @@ select { appearance: none; cursor: pointer; }
     <div id="tab-generator">
         <div class="panel">
             <div class="section-head">
-                <h2>Source Concept</h2>
+                <h2 data-i18n="source_concept">Source Concept</h2>
                 <span class="limit-badge" id="limit-text">25 / 25</span>
             </div>
             <div class="input-wrap">
-                <textarea id="prompt" maxlength="1200" placeholder="Type your idea or describe a scene..."></textarea>
+                <textarea id="prompt" maxlength="1200" data-i18n-ph="prompt_ph" placeholder="Type your idea or describe a scene..."></textarea>
                 <button class="mic-btn" id="mic-btn" onclick="toggleVoiceInput()" title="Voice Input">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
                 </button>
             </div>
 
             <div style="margin-top:14px;">
-                <div class="chips-label">Visual Style</div>
+                <div class="chips-label" data-i18n="visual_style">Visual Style</div>
                 <div class="chips" id="styles">
-                    <div class="chip active" data-style="cinematic">Cinematic</div>
-                    <div class="chip" data-style="photorealistic">Realistic</div>
-                    <div class="chip" data-style="anime">Anime</div>
-                    <div class="chip" data-style="fantasy">Fantasy</div>
-                    <div class="chip" data-style="3d">3D Render</div>
+                    <div class="chip active" data-style="cinematic" data-i18n="style_cinematic">Cinematic</div>
+                    <div class="chip" data-style="photorealistic" data-i18n="style_realistic">Realistic</div>
+                    <div class="chip" data-style="anime" data-i18n="style_anime">Anime</div>
+                    <div class="chip" data-style="fantasy" data-i18n="style_fantasy">Fantasy</div>
+                    <div class="chip" data-style="3d" data-i18n="style_3d">3D Render</div>
                 </div>
             </div>
 
             <div>
-                <div class="chips-label">Aspect Ratio</div>
+                <div class="chips-label" data-i18n="aspect_ratio">Aspect Ratio</div>
                 <div class="chips" id="ratios">
                     <div class="chip active" data-ratio="1:1">1:1</div>
                     <div class="chip" data-ratio="9:16">9:16</div>
@@ -370,49 +374,53 @@ select { appearance: none; cursor: pointer; }
             </div>
         </div>
 
-        <!-- IMAGE TO PROMPT -->
+        <!-- IMAGE TO PROMPT WITH DIRECT FILE UPLOAD -->
         <div class="panel">
-            <div class="section-head"><h2>Image to Prompt</h2></div>
-            <p style="font-size:12px; color:var(--text-muted); margin-top:0;">Upload an image to reverse engineer its prompt details.</p>
-            <input type="file" id="generator-image-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="previewSelectedImage('generator-image-file','generator-image-preview')">
-            <button class="btn-secondary" type="button" onclick="document.getElementById('generator-image-file').click()">Choose photo from device</button>
-            <div id="generator-image-preview" class="image-preview hidden"></div>
-            <input type="text" id="img-url-input" placeholder="Or paste Image URL..." style="margin:10px 0;">
-            <button class="btn-secondary" onclick="generateFromImage()">Analyze Image & Generate Prompt</button>
+            <div class="section-head"><h2 data-i18n="img_to_prompt">Image to Prompt</h2></div>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0;" data-i18n="img_desc">Upload an image or paste URL to reverse engineer its prompt details.</p>
+            
+            <div class="file-drop-area" onclick="document.getElementById('gen-photo-file').click()">
+                <div style="font-size:12px; color:var(--gold); font-weight:600;" id="gen-photo-name" data-i18n="choose_photo">Select Photo from Device</div>
+                <input type="file" id="gen-photo-file" accept="image/*" style="display:none;" onchange="handleGenPhotoSelect(this)">
+                <img id="gen-preview-img" class="preview-img hidden" src="" alt="Preview">
+            </div>
+
+            <input type="text" id="img-url-input" data-i18n-ph="img_url_ph" placeholder="Or paste Image URL..." style="margin-bottom:10px;">
+            <button class="btn-secondary" onclick="generateFromImage()" data-i18n="btn_analyze_img">Analyze Image & Generate Prompt</button>
         </div>
 
         <div class="panel">
-            <div class="section-head"><h2>Execution Config</h2></div>
+            <div class="section-head"><h2 data-i18n="exec_config">Execution Config</h2></div>
             <select id="goal" style="margin-bottom:14px;">
-                <option value="image">Image Generation Prompt</option>
-                <option value="character">Character Concept Sheet</option>
-                <option value="logo">Logo & Branding Design</option>
+                <option value="image" data-i18n="goal_image">Image Generation Prompt</option>
+                <option value="character" data-i18n="goal_char">Character Concept Sheet</option>
+                <option value="logo" data-i18n="goal_logo">Logo & Branding Design</option>
             </select>
-            <button class="btn-primary" id="btn-enhance" onclick="enhancePrompt()">Generate Prompt Engine</button>
-            <button class="btn-secondary" onclick="getRandomIdea()">Random Idea Preset</button>
+            <button class="btn-primary" id="btn-enhance" onclick="enhancePrompt()" data-i18n="btn_generate">Generate Prompt Engine</button>
+            <button class="btn-secondary" onclick="getRandomIdea()" data-i18n="btn_random">Random Idea Preset</button>
 
             <div class="loader" id="loader">
                 <div class="spinner"></div>
-                <span style="font-size:12px; color:var(--text-muted);">Constructing Dual Prompt...</span>
+                <span style="font-size:12px; color:var(--text-muted);" data-i18n="constructing">Constructing Dual Prompt...</span>
             </div>
         </div>
 
         <!-- DUAL OUTPUT DISPLAY -->
         <div class="panel hidden" id="result-panel">
-            <div class="section-head"><h2>Generated Outputs</h2></div>
+            <div class="section-head"><h2 data-i18n="gen_outputs">Generated Outputs</h2></div>
             
             <div class="output-box">
-                <div class="output-title">English Prompt (Ready for AI)</div>
+                <div class="output-title" data-i18n="en_prompt_title">English Prompt (Ready for AI)</div>
                 <div class="output-content" id="result-text-en"></div>
             </div>
 
             <div class="output-box">
-                <div class="output-title">Russian Translation & Details</div>
+                <div class="output-title" data-i18n="ru_prompt_title">Russian Translation & Details</div>
                 <div class="output-content" id="result-text-ru"></div>
             </div>
 
-            <button class="btn-primary" onclick="copyEnglishResult()">Copy English Prompt</button>
-            <button class="btn-secondary" onclick="shareResult()">Publish to Public Gallery</button>
+            <button class="btn-primary" onclick="copyEnglishResult()" data-i18n="btn_copy_en">Copy English Prompt</button>
+            <button class="btn-secondary" onclick="shareResult()" data-i18n="btn_publish">Publish to Public Gallery</button>
         </div>
     </div>
 
@@ -420,8 +428,8 @@ select { appearance: none; cursor: pointer; }
     <div id="tab-gallery" class="hidden">
         <div class="panel">
             <div class="section-head">
-                <h2>Public Gallery</h2>
-                <button style="font-size:11px; color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;" onclick="loadGallery()">Refresh</button>
+                <h2 data-i18n="tab_gallery">Public Gallery</h2>
+                <button style="font-size:11px; color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;" onclick="loadGallery()" data-i18n="refresh">Refresh</button>
             </div>
             <div class="gallery-grid" id="gallery-list" style="display:grid; gap:12px;"></div>
         </div>
@@ -430,22 +438,22 @@ select { appearance: none; cursor: pointer; }
     <!-- TAB 3: PROFILE -->
     <div id="tab-profile" class="hidden">
         <div class="panel">
-            <div class="section-head"><h2>VIP Unlimited Access</h2></div>
-            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;">Unlock <b>unlimited generations</b> without daily limits and priority server processing speed.</p>
-            <button class="btn-gold" onclick="buyVipStars()">Purchase VIP Status (10 Stars)</button>
+            <div class="section-head"><h2 data-i18n="vip_title">VIP Unlimited Access</h2></div>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;" data-i18n="vip_desc">Unlock unlimited generations without daily limits and priority server processing speed.</p>
+            <button class="btn-gold" onclick="buyVipStars()" data-i18n="buy_vip_btn">Purchase VIP Status (10 Stars)</button>
         </div>
 
         <div class="panel">
-            <div class="section-head"><h2>Redeem Promo Code</h2></div>
-            <input type="text" id="promo-input" placeholder="Enter promo code..." style="margin-bottom:10px; text-transform:uppercase;">
-            <button class="btn-primary" onclick="redeemPromo()">Activate Code</button>
+            <div class="section-head"><h2 data-i18n="redeem_promo">Redeem Promo Code</h2></div>
+            <input type="text" id="promo-input" data-i18n-ph="promo_ph" placeholder="Enter promo code..." style="margin-bottom:10px; text-transform:uppercase;">
+            <button class="btn-primary" onclick="redeemPromo()" data-i18n="activate_code">Activate Code</button>
         </div>
 
         <div class="panel">
-            <div class="section-head"><h2>Referral Program</h2></div>
-            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;">Invite users and receive <b>+5 bonus generations</b> for each user!</p>
+            <div class="section-head"><h2 data-i18n="ref_program">Referral Program</h2></div>
+            <p style="font-size:12px; color:var(--text-muted); margin-top:0; line-height:1.6;" data-i18n="ref_desc">Invite users and receive +5 bonus generations for each user!</p>
             <input type="text" id="ref-link-input" readonly value="Loading Link..." style="margin-bottom:10px;">
-            <button class="btn-secondary" onclick="copyRefLink()">Copy Referral Link</button>
+            <button class="btn-secondary" onclick="copyRefLink()" data-i18n="copy_ref_btn">Copy Referral Link</button>
         </div>
     </div>
 
@@ -506,15 +514,19 @@ select { appearance: none; cursor: pointer; }
             <button class="btn-gold" onclick="adminGrantVip()">Grant VIP Status</button>
         </div>
 
-        <!-- BROADCAST -->
+        <!-- BROADCAST WITH DIRECT PHOTO FILE UPLOAD -->
         <div class="panel">
             <div class="section-head"><h2>Broadcast Message</h2></div>
             <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:10px;" placeholder="Message text..."></textarea>
-            <input type="file" id="broadcast-photo-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onchange="previewSelectedImage('broadcast-photo-file','broadcast-photo-preview')">
-            <button class="btn-secondary" type="button" onclick="document.getElementById('broadcast-photo-file').click()">Choose notification photo</button>
-            <div id="broadcast-photo-preview" class="image-preview hidden"></div>
-            <input type="text" id="broadcast-photo-url" placeholder="Or optional Photo URL" style="margin:10px 0;">
-            <button class="btn-primary" onclick="adminBroadcast()">Send Broadcast</button>
+            
+            <div class="file-drop-area" onclick="document.getElementById('broadcast-photo-file').click()">
+                <div style="font-size:12px; color:var(--gold); font-weight:600;" id="broadcast-photo-name">Select Broadcast Photo from Device</div>
+                <input type="file" id="broadcast-photo-file" accept="image/*" style="display:none;" onchange="handleBroadcastPhotoSelect(this)">
+                <img id="broadcast-preview-img" class="preview-img hidden" src="" alt="Preview">
+            </div>
+
+            <input type="text" id="broadcast-photo-url" placeholder="Or paste Photo URL" style="margin-bottom:10px;">
+            <button class="btn-primary" id="btn-broadcast" onclick="adminBroadcast()">Send Broadcast</button>
         </div>
 
         <!-- LOGS -->
@@ -529,10 +541,10 @@ select { appearance: none; cursor: pointer; }
 <div class="nav-wrap">
     <div class="nav">
         <div class="nav-slider" id="nav-slider"></div>
-        <button class="nav-item active" id="nav-gen" onclick="switchTab('generator', 0)">Engine</button>
-        <button class="nav-item" id="nav-gal" onclick="switchTab('gallery', 1)">Gallery</button>
-        <button class="nav-item" id="nav-prof" onclick="switchTab('profile', 2)">Profile</button>
-        <button class="nav-item hidden" id="nav-adm" onclick="switchTab('admin', 3)">Admin</button>
+        <button class="nav-item active" id="nav-gen" onclick="switchTab('generator', 0)" data-i18n="nav_engine">Engine</button>
+        <button class="nav-item" id="nav-gal" onclick="switchTab('gallery', 1)" data-i18n="nav_gallery">Gallery</button>
+        <button class="nav-item" id="nav-prof" onclick="switchTab('profile', 2)" data-i18n="nav_profile">Profile</button>
+        <button class="nav-item hidden" id="nav-adm" onclick="switchTab('admin', 3)" data-i18n="nav_admin">Admin</button>
     </div>
 </div>
 
@@ -549,195 +561,119 @@ if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').classList.remove('hidden');
 }
 
-/* MULTI-LAYER PARALLAX SNOW */
-let mouseX = 0, mouseY = 0, targetX = 0, targetY = 0;
-function moveParallax(clientX, clientY) {
-    targetX = (clientX / window.innerWidth - .5) * 42;
-    targetY = (clientY / window.innerHeight - .5) * 42;
+/* DICTIONARY FOR i18n (RU / EN) */
+const i18nData = {
+    ru: {
+        music: "МУЗЫКА", account_status: "Статус Аккаунта", refs_bonus: "Рефералы / Бонусы",
+        source_concept: "Исходная Концепция", prompt_ph: "Опишите вашу идею или сцену...",
+        visual_style: "Визуальный Стиль", aspect_ratio: "Соотношение Сторон",
+        style_cinematic: "Кинематографичный", style_realistic: "Реалистичный",
+        style_anime: "Аниме", style_fantasy: "Фэнтези", style_3d: "3D Рендер",
+        img_to_prompt: "Фото в Промпт", img_desc: "Загрузите фото или укажите ссылку для анализа промпта.",
+        choose_photo: "Выбрать фото с устройства", img_url_ph: "Или вставьте ссылку на фото...",
+        btn_analyze_img: "Анализировать фото и создать Промпт", exec_config: "Конфигурация Генерации",
+        goal_image: "Промпт для Генерации Изображения", goal_char: "Концепт Персонажа", goal_logo: "Логотип и Бренд",
+        btn_generate: "Сгенерировать Промпт", btn_random: "Случайная Идея", constructing: "Создание двух версий...",
+        gen_outputs: "Сгенерированный Промпт", en_prompt_title: "Английский Промпт (Готов к ИИ)",
+        ru_prompt_title: "Русский Перевод и Разбор", btn_copy_en: "Скопировать Английский Промпт",
+        btn_publish: "Опубликовать в Галерею", tab_gallery: "Публичная Галерея", refresh: "Обновить",
+        vip_title: "VIP Безлимитный Доступ", vip_desc: "Откройте безлимитные генерации без дневных лимитов и высокую скорость обработок.",
+        buy_vip_btn: "Купить VIP Статус (10 Stars)", redeem_promo: "Активация Промокода",
+        promo_ph: "Введите промокод...", activate_code: "Активировать Код", ref_program: "Реферальная Программа",
+        ref_desc: "Приглашайте друзей и получайте +5 бонусных генераций за каждого!",
+        copy_ref_btn: "Скопировать Реф-ссылку", nav_engine: "Движок", nav_gallery: "Галерея",
+        nav_profile: "Профиль", nav_admin: "Админ", use_prompt: "Использовать"
+    },
+    en: {
+        music: "MUSIC", account_status: "Account Status", refs_bonus: "Referrals / Bonus",
+        source_concept: "Source Concept", prompt_ph: "Type your idea or describe a scene...",
+        visual_style: "Visual Style", aspect_ratio: "Aspect Ratio",
+        style_cinematic: "Cinematic", style_realistic: "Realistic",
+        style_anime: "Anime", style_fantasy: "Fantasy", style_3d: "3D Render",
+        img_to_prompt: "Image to Prompt", img_desc: "Upload an image or paste URL to reverse engineer its prompt details.",
+        choose_photo: "Select Photo from Device", img_url_ph: "Or paste Image URL...",
+        btn_analyze_img: "Analyze Image & Generate Prompt", exec_config: "Execution Config",
+        goal_image: "Image Generation Prompt", goal_char: "Character Concept Sheet", goal_logo: "Logo & Branding Design",
+        btn_generate: "Generate Prompt Engine", btn_random: "Random Idea Preset", constructing: "Constructing Dual Prompt...",
+        gen_outputs: "Generated Outputs", en_prompt_title: "English Prompt (Ready for AI)",
+        ru_prompt_title: "Russian Translation & Details", btn_copy_en: "Copy English Prompt",
+        btn_publish: "Publish to Public Gallery", tab_gallery: "Public Gallery", refresh: "Refresh",
+        vip_title: "VIP Unlimited Access", vip_desc: "Unlock unlimited generations without daily limits and priority server processing speed.",
+        buy_vip_btn: "Purchase VIP Status (10 Stars)", redeem_promo: "Redeem Promo Code",
+        promo_ph: "Enter promo code...", activate_code: "Activate Code", ref_program: "Referral Program",
+        ref_desc: "Invite users and receive +5 bonus generations for each user!",
+        copy_ref_btn: "Copy Referral Link", nav_engine: "Engine", nav_gallery: "Gallery",
+        nav_profile: "Profile", nav_admin: "Admin", use_prompt: "Use Prompt"
+    }
+};
+
+let currentLang = localStorage.getItem('fishka_lang') || 'en';
+
+function applyLanguage(lang) {
+    currentLang = lang;
+    localStorage.setItem('fishka_lang', lang);
+    const dict = i18nData[lang];
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+    });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+        const key = el.getAttribute('data-i18n-ph');
+        if (dict[key]) el.placeholder = dict[key];
+    });
+    document.getElementById('lang-label').textContent = lang.toUpperCase();
 }
-window.addEventListener('mousemove', e => moveParallax(e.clientX, e.clientY), {passive:true});
-window.addEventListener('touchmove', e => {
-    if (e.touches[0]) moveParallax(e.touches[0].clientX, e.touches[0].clientY);
-}, {passive:true});
+
+function toggleLanguage() {
+    applyLanguage(currentLang === 'en' ? 'ru' : 'en');
+}
+
+/* REALISTIC MULTI-LAYER PARALLAX SNOW (3D DEPTH) */
+let mouseX = 0, mouseY = 0;
+window.addEventListener('mousemove', (e) => {
+    mouseX = (e.clientX / window.innerWidth - 0.5) * 40;
+    mouseY = (e.clientY / window.innerHeight - 0.5) * 40;
+    document.getElementById('parallax').style.setProperty('--px', mouseX + 'px');
+    document.getElementById('parallax').style.setProperty('--py', mouseY + 'px');
+});
 
 const canvas = document.getElementById('snow-canvas');
 const ctx = canvas.getContext('2d');
 let flakes = [];
-function resizeCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(window.innerWidth * dpr);
-    canvas.height = Math.floor(window.innerHeight * dpr);
-    canvas.style.width = window.innerWidth + 'px';
-    canvas.style.height = window.innerHeight + 'px';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    initFlakes();
-}
+
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+resizeCanvas(); window.addEventListener('resize', resizeCanvas);
+
 function initFlakes() {
     flakes = [];
-    const count = Math.min(150, Math.floor(window.innerWidth / 5));
-    for (let i=0; i<count; i++) {
-        const depth = Math.random();
+    for (let i = 0; i < 75; i++) {
+        const layer = Math.random() < 0.3 ? 1 : (Math.random() < 0.7 ? 2 : 3); // 1 = far, 3 = near
         flakes.push({
-            x:Math.random()*window.innerWidth, y:Math.random()*window.innerHeight,
-            r:.6 + depth*2.6, speed:.35 + depth*1.65,
-            drift:(Math.random()-.5)*.55, depth,
-            opacity:.18 + depth*.62, phase:Math.random()*Math.PI*2
+            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+            r: layer * 0.7 + 0.4, s: layer * 0.35 + 0.2,
+            drift: Math.random() * 0.4 - 0.2, opacity: layer * 0.25 + 0.15,
+            layer: layer
         });
     }
 }
+initFlakes();
+
 function drawSnow() {
-    const w=window.innerWidth, h=window.innerHeight;
-    mouseX += (targetX-mouseX)*.045; mouseY += (targetY-mouseY)*.045;
-    ctx.clearRect(0,0,w,h);
-    const ambient=document.getElementById('parallax');
-    ambient.style.setProperty('--px', mouseX*.35+'px');
-    ambient.style.setProperty('--py', mouseY*.35+'px');
-    for (const f of flakes) {
-        const parallax=f.depth*1.15;
-        const x=f.x + mouseX*parallax;
-        const y=f.y + mouseY*parallax*.45;
-        ctx.beginPath(); ctx.arc(x,y,f.r,0,Math.PI*2);
-        ctx.fillStyle=`rgba(235,245,255,${f.opacity})`; ctx.fill();
-        f.y += f.speed; f.x += f.drift + Math.sin(f.phase += .008)*.12;
-        if(f.y>h+8){f.y=-8;f.x=Math.random()*w;}
-        if(f.x>w+10)f.x=-10; else if(f.x<-10)f.x=w+10;
-    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    flakes.forEach(f => {
+        const parallaxOffset = mouseX * (f.layer * 0.04);
+        ctx.beginPath();
+        ctx.arc(f.x + parallaxOffset, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${f.opacity})`;
+        ctx.fill();
+        f.y += f.s; f.x += f.drift;
+        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
+    });
     requestAnimationFrame(drawSnow);
 }
-resizeCanvas(); window.addEventListener('resize',resizeCanvas,{passive:true});
 drawSnow();
 
-/* FULL UI LANGUAGE SWITCH */
-let currentLanguage = localStorage.getItem('fishka_language') || 'ru';
-const translations = {
- ru: {
-  'lang-btn':'EN','music-label':'МУЗЫКА','ban':'ЗАБЛОКИРОВАН',
-  'account':'Статус аккаунта','referrals':'Рефералы / Бонус','standard':'Обычный',
-  'style':'Стиль изображения','ratio':'Формат изображения','source':'Идея','source-placeholder':'Опиши свою идею или сцену...','style':'Визуальный стиль','ratio':'Соотношение сторон',
-  'image-title':'Фото в промпт','image-help':'Загрузи изображение, чтобы создать описание для генерации.',
-  'choose-image':'Выбрать фото','image-url':'Или вставить ссылку на фото...','analyze-image':'Анализировать фото и создать промпт',
-  'config':'Настройки генерации','goal-image':'Промпт для генерации изображения','goal-character':'Концепт персонажа','goal-logo':'Логотип и брендинг',
-  'generate':'Создать промпт','random':'Случайная идея','loading':'Создаём два варианта промпта...',
-  'outputs':'Результат генерации','copy':'Копировать английский промпт','publish':'Опубликовать в галерее',
-  'gallery':'Галерея','refresh':'Обновить','profile':'Профиль','vip':'Безлимитный VIP-доступ',
-  'vip-desc':'Безлимитная генерация без дневных ограничений и приоритетная обработка.',
-  'buy-vip':'Купить VIP (10 звёзд)','promo':'Активировать промокод','promo-placeholder':'Введи промокод...',
-  'activate':'Активировать','ref-program':'Реферальная программа','ref-desc':'Приглашай пользователей и получай +5 генераций за каждого!',
-  'copy-ref':'Копировать ссылку','admin':'Админ-панель','admin-title':'Центр управления',
-  'users':'Пользователи','generations':'Генерации','stars':'Звёзды','refresh-stats':'Обновить статистику',
-  'clear-gallery':'Очистить галерею','create-promo':'Создать промокод','promo-name':'НАЗВАНИЕ ПРОМОКОДА',
-  'bonus-option':'Бонусные генерации (+)','vip-option':'Выдать VIP','reward':'Размер награды (например, 10)',
-  'max-uses':'Максимум активаций (например, 50)','create':'Создать промокод','ban-system':'Блокировка пользователей',
-  'telegram-id':'Telegram ID пользователя','ban-user':'Заблокировать','unban-user':'Разблокировать',
-  'grant-vip':'Выдать VIP','broadcast':'Рассылка уведомлений','message':'Текст сообщения...',
-  'choose-broadcast-photo':'Выбрать фото для уведомления','photo-url':'Или ссылка на фото (необязательно)',
-  'send-broadcast':'Отправить рассылку','logs':'Журнал действий','engine':'Генератор'
- },
- en: {
-  'lang-btn':'RU','music-label':'MUSIC','ban':'BANNED',
-  'account':'Account Status','referrals':'Referrals / Bonus','standard':'Standard',
-  'style':'Visual Style','ratio':'Aspect Ratio','source':'Source Concept','source-placeholder':'Type your idea or describe a scene...','style':'Visual Style','ratio':'Aspect Ratio',
-  'image-title':'Image to Prompt','image-help':'Upload an image to create a detailed generation prompt.',
-  'choose-image':'Choose photo','image-url':'Or paste Image URL...','analyze-image':'Analyze Image & Generate Prompt',
-  'config':'Execution Config','goal-image':'Image Generation Prompt','goal-character':'Character Concept Sheet','goal-logo':'Logo & Branding Design',
-  'generate':'Generate Prompt Engine','random':'Random Idea Preset','loading':'Constructing Dual Prompt...',
-  'outputs':'Generated Outputs','copy':'Copy English Prompt','publish':'Publish to Public Gallery',
-  'gallery':'Public Gallery','refresh':'Refresh','profile':'Profile','vip':'VIP Unlimited Access',
-  'vip-desc':'Unlock unlimited generations without daily limits and priority server processing.',
-  'buy-vip':'Purchase VIP Status (10 Stars)','promo':'Redeem Promo Code','promo-placeholder':'Enter promo code...',
-  'activate':'Activate Code','ref-program':'Referral Program','ref-desc':'Invite users and receive +5 bonus generations for each user!',
-  'copy-ref':'Copy Referral Link','admin':'Admin','admin-title':'Admin Control Center',
-  'users':'Users','generations':'Generations','stars':'Stars','refresh-stats':'Refresh Admin Stats',
-  'clear-gallery':'Clear Public Gallery','create-promo':'Create Promo Code','promo-name':'PROMO CODE NAME',
-  'bonus-option':'Bonus Generations (+Gens)','vip-option':'VIP Status Grant','reward':'Reward Value (e.g. 10)',
-  'max-uses':'Max Activations Count (e.g. 50)','create':'Create Promo Code','ban-system':'User Ban System',
-  'telegram-id':'Telegram User ID','ban-user':'Ban User','unban-user':'Unban User',
-  'grant-vip':'Grant VIP Status','broadcast':'Broadcast Message','message':'Message text...',
-  'choose-broadcast-photo':'Choose notification photo','photo-url':'Or optional Photo URL',
-  'send-broadcast':'Send Broadcast','logs':'Activity Logs','engine':'Engine'
- }
-};
-function applyLanguage() {
- const d=translations[currentLanguage];
- const set=(sel,key)=>{const el=document.querySelector(sel);if(el&&d[key])el.textContent=d[key];};
- set('#lang-btn','lang-btn'); set('#music-btn span','music-label'); set('#ban-indicator','ban');
- set('.user-status-card > div:first-child > div:first-child','account');
- set('.user-status-card > div:last-child > div:first-child','referrals');
- set('#user-status-badge','standard');
- set('#tab-generator .panel:nth-child(1) .section-head h2','source');
- document.getElementById('prompt').placeholder=d['source-placeholder'];
- set('#tab-generator .panel:nth-child(2) .section-head h2','image-title');
- set('#tab-generator .panel:nth-child(2) p','image-help');
- set('#tab-generator .panel:nth-child(2) button:first-of-type','choose-image');
- document.getElementById('img-url-input').placeholder=d['image-url'];
- set('#tab-generator .panel:nth-child(2) button:last-of-type','analyze-image');
- set('#tab-generator .panel:nth-child(3) .section-head h2','config');
- const goals=document.querySelectorAll('#goal option'); ['goal-image','goal-character','goal-logo'].forEach((k,i)=>{if(goals[i])goals[i].textContent=d[k];});
- set('#btn-enhance','generate'); set('#tab-generator .panel:nth-child(3) button.btn-secondary','random');
- set('#loader span','loading'); set('#result-panel .section-head h2','outputs');
- set('#result-panel .btn-primary','copy'); set('#result-panel .btn-secondary','publish');
- set('#tab-gallery .section-head h2','gallery'); set('#tab-gallery .section-head button','refresh');
- set('#tab-profile .panel:nth-child(1) .section-head h2','vip'); set('#tab-profile .panel:nth-child(1) p','vip-desc');
- set('#tab-profile .panel:nth-child(1) button','buy-vip'); set('#tab-profile .panel:nth-child(2) .section-head h2','promo');
- document.getElementById('promo-input').placeholder=d['promo-placeholder']; set('#tab-profile .panel:nth-child(2) button','activate');
- set('#tab-profile .panel:nth-child(3) .section-head h2','ref-program'); set('#tab-profile .panel:nth-child(3) p','ref-desc');
- set('#tab-profile .panel:nth-child(3) button','copy-ref');
- set('#tab-admin .panel:nth-child(1) .section-head h2','admin-title');
- const statLabels=document.querySelectorAll('#tab-admin .panel:nth-child(1) [style*="text-transform:uppercase"]');
- ['users','generations','stars'].forEach((k,i)=>{if(statLabels[i])statLabels[i].textContent=d[k];});
- set('#tab-admin .panel:nth-child(1) .btn-secondary','refresh-stats'); set('#tab-admin .panel:nth-child(1) .btn-danger','clear-gallery');
- set('#tab-admin .panel:nth-child(2) .section-head h2','create-promo');
- document.getElementById('adm-promo-code').placeholder=d['promo-name'];
- document.querySelector('#adm-promo-type option[value="bonus"]').textContent=d['bonus-option'];
- document.querySelector('#adm-promo-type option[value="vip"]').textContent=d['vip-option'];
- document.getElementById('adm-promo-val').placeholder=d['reward']; document.getElementById('adm-promo-uses').placeholder=d['max-uses'];
- set('#tab-admin .panel:nth-child(2) button','create');
- set('#tab-admin .panel:nth-child(3) .section-head h2','ban-system'); document.getElementById('adm-ban-id').placeholder=d['telegram-id'];
- document.querySelector('#tab-admin .panel:nth-child(3) .btn-danger').textContent=d['ban-user'];
- document.querySelector('#tab-admin .panel:nth-child(3) .btn-secondary').textContent=d['unban-user'];
- set('#tab-admin .panel:nth-child(4) .section-head h2','grant-vip'); document.getElementById('grant-vip-id').placeholder=d['telegram-id'];
- set('#tab-admin .panel:nth-child(4) button','grant-vip');
- set('#tab-admin .panel:nth-child(5) .section-head h2','broadcast'); document.getElementById('broadcast-msg').placeholder=d['message'];
- set('#tab-admin .panel:nth-child(5) button:first-of-type','choose-broadcast-photo');
- document.getElementById('broadcast-photo-url').placeholder=d['photo-url'];
- set('#tab-admin .panel:nth-child(5) button:last-of-type','send-broadcast');
- set('#tab-admin .panel:nth-child(6) .section-head h2','logs');
- const chips=document.querySelectorAll('.chips-label');
- if(chips[0])chips[0].textContent=d.style;
- if(chips[1])chips[1].textContent=d.ratio;
- const styleNames=currentLanguage==='ru'?['Кинематографичный','Реализм','Аниме','Фэнтези','3D-рендер']:['Cinematic','Realistic','Anime','Fantasy','3D Render'];
- document.querySelectorAll('#styles .chip').forEach((el,i)=>{if(styleNames[i])el.textContent=styleNames[i];});
- const outputTitles=currentLanguage==='ru'?['Английский промпт (для ИИ)','Русский перевод и детали']:['English Prompt (Ready for AI)','Russian Translation & Details'];
- document.querySelectorAll('#result-panel .output-title').forEach((el,i)=>{if(outputTitles[i])el.textContent=outputTitles[i];});
- const staticText={
-  'ru':[['#tab-generator .panel:nth-child(1) .section-head h2','Идея'],['#tab-generator .panel:nth-child(3) .section-head h2','Настройки генерации'],['#tab-gallery .section-head h2','Публичная галерея'],['#tab-profile .panel:nth-child(1) .section-head h2','VIP без ограничений'],['#tab-profile .panel:nth-child(2) .section-head h2','Промокод'],['#tab-profile .panel:nth-child(3) .section-head h2','Реферальная программа'],['#tab-admin .panel:nth-child(3) .section-head h2','Блокировка пользователей'],['#tab-admin .panel:nth-child(4) .section-head h2','Выдать VIP'],['#tab-admin .panel:nth-child(5) .section-head h2','Рассылка уведомлений'],['#tab-admin .panel:nth-child(6) .section-head h2','Журнал действий']],
-  'en':[['#tab-generator .panel:nth-child(1) .section-head h2','Source Concept'],['#tab-generator .panel:nth-child(3) .section-head h2','Execution Config'],['#tab-gallery .section-head h2','Public Gallery'],['#tab-profile .panel:nth-child(1) .section-head h2','VIP Unlimited Access'],['#tab-profile .panel:nth-child(2) .section-head h2','Redeem Promo Code'],['#tab-profile .panel:nth-child(3) .section-head h2','Referral Program'],['#tab-admin .panel:nth-child(3) .section-head h2','User Ban System'],['#tab-admin .panel:nth-child(4) .section-head h2','Grant VIP Status'],['#tab-admin .panel:nth-child(5) .section-head h2','Broadcast Message'],['#tab-admin .panel:nth-child(6) .section-head h2','Activity Logs']]
- };
- staticText[currentLanguage].forEach(([sel,val])=>{const el=document.querySelector(sel);if(el)el.textContent=val;});
- ['nav-gen','nav-gal','nav-prof','nav-adm'].forEach((id,i)=>{const el=document.getElementById(id);if(el)el.textContent=[d.engine,d.gallery,d.profile,d.admin][i];});
- document.documentElement.lang=currentLanguage;
- localStorage.setItem('fishka_language',currentLanguage);
-}
-function toggleLanguage(){currentLanguage=currentLanguage==='ru'?'en':'ru';applyLanguage();updateNavSlider(currentTabIdx);}
-function previewSelectedImage(inputId, previewId) {
- const file=document.getElementById(inputId).files[0], box=document.getElementById(previewId);
- if(!file){box.classList.add('hidden');box.innerHTML='';return;}
- if(!file.type.startsWith('image/')){toast('Please choose an image file');return;}
- if(file.size>8*1024*1024){toast('Maximum image size is 8 MB');return;}
- const reader=new FileReader();
- reader.onload=()=>{box.innerHTML=`<img src="${reader.result}" alt="Selected image"><div style="text-align:center;font-size:11px;color:var(--text-muted);margin-top:6px">${escapeHtml(file.name)}</div>`;box.classList.remove('hidden');};
- reader.readAsDataURL(file);
-}
-async function uploadImage(file) {
- const fd=new FormData(); fd.append('image',file);
- const response=await fetch('/api/upload_image?user_id='+encodeURIComponent(currentUserId),{method:'POST',body:fd});
- const data=await response.json();
- if(!response.ok||!data.url)throw new Error(data.error||'Image upload failed');
- return data.url;
-}
-applyLanguage();
-
-/* MUSIC PLAYER (Silent Night Melody Web Audio API) */
+/* MUSIC PLAYER */
 let audioCtx = null, musicInterval = null, musicPlaying = false;
 const melody = [
     [329.63,0.4],[329.63,0.4],[329.63,0.8],
@@ -783,7 +719,7 @@ function updateNavSlider(index) {
         slider.style.left = activeItem.offsetLeft + 'px';
     }
 }
-setTimeout(() => updateNavSlider(0), 100);
+setTimeout(() => { updateNavSlider(0); applyLanguage(currentLang); }, 100);
 window.addEventListener('resize', () => updateNavSlider(currentTabIdx));
 
 let currentTabIdx = 0;
@@ -816,6 +752,36 @@ document.querySelectorAll("#ratios .chip").forEach(c => c.onclick = () => {
     selectedRatio = c.dataset.ratio;
 });
 
+/* DIRECT FILE INPUT HANDLERS */
+let genPhotoBase64 = "";
+
+function handleGenPhotoSelect(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    document.getElementById('gen-photo-name').textContent = file.name;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        genPhotoBase64 = e.target.result;
+        const img = document.getElementById('gen-preview-img');
+        img.src = genPhotoBase64;
+        img.classList.remove('hidden');
+    };
+    reader.readAsDataURL(file);
+}
+
+function handleBroadcastPhotoSelect(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    document.getElementById('broadcast-photo-name').textContent = file.name;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        const img = document.getElementById('broadcast-preview-img');
+        img.src = e.target.result;
+        img.classList.remove('hidden');
+    };
+    reader.readAsDataURL(file);
+}
+
 // Voice Input
 let recognition = null;
 function toggleVoiceInput() {
@@ -829,7 +795,8 @@ function toggleVoiceInput() {
     }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     recognition = new SpeechRec();
-    recognition.lang = 'ru-RU'; recognition.interimResults = false;
+    recognition.lang = currentLang === 'ru' ? 'ru-RU' : 'en-US';
+    recognition.interimResults = false;
     btn.classList.add('active'); toast("Listening...");
 
     recognition.onresult = (e) => {
@@ -870,7 +837,7 @@ loadUserData();
 
 async function enhancePrompt() {
     const p = document.getElementById('prompt').value.trim();
-    if (!p) return toast("Enter your concept first");
+    if (!p) return toast(currentLang === 'ru' ? "Введите концепцию" : "Enter your concept first");
 
     document.getElementById('loader').style.display = 'block';
     document.getElementById('result-panel').classList.add('hidden');
@@ -889,7 +856,7 @@ async function enhancePrompt() {
             document.getElementById('result-text-en').textContent = d.prompt_en;
             document.getElementById('result-text-ru').textContent = d.prompt_ru;
             document.getElementById('result-panel').classList.remove('hidden');
-            loadUserData(); toast("Dual Prompt Generated");
+            loadUserData(); toast(currentLang === 'ru' ? "Промпт создан" : "Dual Prompt Generated");
         } else {
             toast(d.error || "Generation limit reached");
         }
@@ -901,29 +868,40 @@ async function enhancePrompt() {
 }
 
 async function generateFromImage() {
-    const file=document.getElementById('generator-image-file').files[0];
-    let url=document.getElementById('img-url-input').value.trim();
-    if(!file&&!url) return toast(currentLanguage==='ru'?'Выбери фото или вставь ссылку':'Choose a photo or paste a URL');
-    document.getElementById('loader').style.display='block';
+    const url = document.getElementById('img-url-input').value.trim();
+    if (!url && !genPhotoBase64) return toast(currentLang === 'ru' ? "Выберите фото или вставьте ссылку" : "Select photo or provide URL first");
+
+    document.getElementById('loader').style.display = 'block';
     document.getElementById('result-panel').classList.add('hidden');
+
     try {
-        if(file) url=await uploadImage(file);
-        const r=await fetch('/api/image_to_prompt',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({image_url:url,ratio:selectedRatio,user_id:currentUserId})});
-        const d=await r.json();
-        if(d.prompt_en){
-            document.getElementById('result-text-en').textContent=d.prompt_en;
-            document.getElementById('result-text-ru').textContent=d.prompt_ru;
+        const r = await fetch('/api/image_to_prompt', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                image_url: url, image_base64: genPhotoBase64,
+                ratio: selectedRatio, user_id: currentUserId
+            })
+        });
+        const d = await r.json();
+        if (d.prompt_en) {
+            document.getElementById('result-text-en').textContent = d.prompt_en;
+            document.getElementById('result-text-ru').textContent = d.prompt_ru;
             document.getElementById('result-panel').classList.remove('hidden');
-            toast(currentLanguage==='ru'?'Промпт создан':'Prompt created');
-        } else toast(d.error||(currentLanguage==='ru'?'Не удалось проанализировать фото':'Image analysis failed'));
-    } catch(e){toast(e.message||'Error processing image');}
-    finally{document.getElementById('loader').style.display='none';}
+            toast("Reverse Prompt Created");
+        } else {
+            toast(d.error || "Image analysis failed");
+        }
+    } catch(e) {
+        toast("Error processing image");
+    } finally {
+        document.getElementById('loader').style.display = 'none';
+    }
 }
 
 function copyEnglishResult() {
     navigator.clipboard.writeText(document.getElementById('result-text-en').textContent);
-    toast("English Prompt Copied");
+    toast(currentLang === 'ru' ? "Английский промпт скопирован" : "English Prompt Copied");
 }
 
 async function shareResult() {
@@ -934,7 +912,7 @@ async function shareResult() {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ prompt: p, user_id: currentUserId })
     });
-    toast("Published to Gallery");
+    toast(currentLang === 'ru' ? "Опубликовано в галерею" : "Published to Gallery");
 }
 
 async function redeemPromo() {
@@ -958,12 +936,13 @@ async function loadGallery() {
     try {
         const r = await fetch('/api/gallery');
         const d = await r.json();
+        const btnText = i18nData[currentLang].use_prompt;
         g.innerHTML = d.items.map((i) => `
             <div style="background:rgba(0,0,0,0.3); padding:16px; border-radius:12px; border:1px solid rgba(255,255,255,0.06);">
                 <div style="font-size:13px; margin-bottom:12px; line-height:1.5; font-family:'JetBrains Mono';">${escapeHtml(i.prompt)}</div>
                 <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);">
                     <span>${i.date}</span>
-                    <button onclick="document.getElementById('prompt').value='${escapeHtml(i.prompt)}'; switchTab('generator', 0);" style="color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;">Use Prompt</button>
+                    <button onclick="document.getElementById('prompt').value='${escapeHtml(i.prompt)}'; switchTab('generator', 0);" style="color:var(--gold); background:none; border:none; font-weight:700; cursor:pointer;">${btnText}</button>
                 </div>
             </div>
         `).join('');
@@ -988,7 +967,7 @@ async function buyVipStars() {
 
 function copyRefLink() {
     navigator.clipboard.writeText(document.getElementById('ref-link-input').value);
-    toast("Referral Link Copied");
+    toast(currentLang === 'ru' ? "Ссылка скопирована" : "Referral Link Copied");
 }
 
 function getRandomIdea() {
@@ -1075,48 +1054,47 @@ async function adminClearGallery() {
 }
 
 async function adminBroadcast() {
-    const message=document.getElementById('broadcast-msg').value.trim();
-    const file=document.getElementById('broadcast-photo-file').files[0];
-    const photoUrl=document.getElementById('broadcast-photo-url').value.trim();
-    if(!message&&!file&&!photoUrl)return toast(currentLanguage==='ru'?'Добавь текст или фото':'Add message text or a photo');
-    try {
-        let uploadedPhoto='';
-        if(file) uploadedPhoto=await uploadImage(file);
-        const r=await fetch('/api/admin/broadcast',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({admin_id:currentUserId||ADMIN_ID,text:message,photo_url:photoUrl,photo_path:uploadedPhoto})});
-        const d=await r.json();
-        if(!r.ok||!d.success)throw new Error(d.error||'Broadcast failed');
-        toast((currentLanguage==='ru'?'Отправлено: ':'Sent: ')+d.sent);
-    } catch(e){toast(e.message||'Broadcast error');}
-}
+    const t = document.getElementById('broadcast-msg').value.trim();
+    const photoUrl = document.getElementById('broadcast-photo-url').value.trim();
+    const photoInput = document.getElementById('broadcast-photo-file');
+    const photoFile = photoInput.files && photoInput.files[0];
 
+    if(!t && !photoFile && !photoUrl) return toast("Enter text or select photo");
+
+    const btn = document.getElementById('btn-broadcast');
+    btn.disabled = true;
+
+    try {
+        const formData = new FormData();
+        formData.append('admin_id', currentUserId || ADMIN_ID);
+        formData.append('text', t);
+        formData.append('photo_url', photoUrl);
+        if (photoFile) formData.append('photo', photoFile);
+
+        const r = await fetch('/api/admin/broadcast', {
+            method: 'POST',
+            body: formData
+        });
+        const d = await r.json();
+        if(d.success) {
+            toast(`Broadcast Sent to ${d.sent} users`);
+            document.getElementById('broadcast-msg').value = '';
+            document.getElementById('broadcast-photo-url').value = '';
+            document.getElementById('broadcast-photo-file').value = '';
+            document.getElementById('broadcast-preview-img').classList.add('hidden');
+        } else {
+            toast(d.error || "Broadcast error");
+        }
+    } catch(e) {
+        toast("Broadcast error");
+    } finally {
+        btn.disabled = false;
+    }
+}
 </script>
 </body>
 </html>
 """
-
-
-@app.route("/api/upload_image", methods=["POST"])
-def upload_image():
-    user_id = int(request.form.get("user_id") or request.args.get("user_id") or 0)
-    if user_id in BANNED_USERS:
-        return jsonify(error="Account Banned"), 403
-    image = request.files.get("image")
-    if not image or not image.filename:
-        return jsonify(error="No image selected"), 400
-    ext = ALLOWED_IMAGE_MIMES.get(image.mimetype)
-    if not ext:
-        return jsonify(error="Unsupported image type. Use JPG, PNG, WEBP or GIF."), 415
-    import uuid
-    filename = f"{uuid.uuid4().hex}{ext}"
-    destination = os.path.join(UPLOAD_DIR, filename)
-    image.save(destination)
-    return jsonify(success=True, url=f"{PUBLIC_URL}/uploads/{filename}", filename=filename)
-
-
-@app.route("/uploads/<path:filename>")
-def uploaded_image(filename):
-    return send_from_directory(UPLOAD_DIR, filename, max_age=86400)
 
 
 @app.route("/")
@@ -1193,21 +1171,23 @@ def enhance_prompt():
 def image_to_prompt():
     data = request.get_json(silent=True) or {}
     image_url = str(data.get("image_url", "")).strip()
+    image_base64 = str(data.get("image_base64", "")).strip()
     ratio = str(data.get("ratio", "1:1")).strip()
     user_id = int(data.get("user_id") or 0)
 
     if user_id in BANNED_USERS:
         return jsonify(error="Account Banned"), 403
 
-    if not image_url:
-        return jsonify(error="Empty Image URL"), 400
+    if not image_url and not image_base64:
+        return jsonify(error="Empty Image"), 400
 
     system_prompt = (
         f"Describe this image concept in detail for AI generation. Format output as JSON strictly: "
         f"{{\"en\": \"Detailed English prompt --ar {ratio}\", \"ru\": \"Описание изображения на русском\"}}"
     )
     encoded_system = urllib.parse.quote(system_prompt)
-    encoded_url = urllib.parse.quote(f"Image analysis for: {image_url}")
+    target_info = image_url if image_url else "Uploaded image data"
+    encoded_url = urllib.parse.quote(f"Image analysis for: {target_info}")
 
     api_url = f"https://text.pollinations.ai/{encoded_url}?model=openai&system={encoded_system}"
 
@@ -1371,39 +1351,49 @@ def admin_clear_gallery():
 
 @app.route("/api/admin/broadcast", methods=["POST"])
 def admin_broadcast():
-    data = request.get_json(silent=True) or {}
-    admin_id = int(data.get("admin_id", 0))
-    message_text = str(data.get("text", "")).strip()
-    photo_url = str(data.get("photo_url", "")).strip()
-    photo_path = str(data.get("photo_path", "")).strip()
+    if request.content_type and "multipart/form-data" in request.content_type:
+        admin_id = int(request.form.get("admin_id", 0))
+        text = str(request.form.get("text", "")).strip()
+        photo_url = str(request.form.get("photo_url", "")).strip()
+        photo_file = request.files.get("photo")
+    else:
+        data = request.get_json(silent=True) or {}
+        admin_id = int(data.get("admin_id", 0))
+        text = str(data.get("text", "")).strip()
+        photo_url = str(data.get("photo_url", "")).strip()
+        photo_file = None
 
     if admin_id != ADMIN_ID:
         return jsonify(error="Access denied"), 403
-    if not message_text and not photo_url and not photo_path:
-        return jsonify(error="Message or photo required"), 400
 
-    caption = f"<b>System Announcement:</b>\\n\\n{html.escape(message_text)}" if message_text else None
+    photo_bytes = None
+    photo_name = "photo.jpg"
+    if photo_file and photo_file.filename:
+        photo_bytes = photo_file.read()
+        photo_name = photo_file.filename
+
+    if not text and not photo_bytes and not photo_url:
+        return jsonify(error="Empty broadcast"), 400
+
+    formatted_html = f"<b>System Announcement:</b>\n\n{html.escape(text)}" if text else None
     sent = 0
+
     for uid in list(USERS_DB.keys()):
         try:
-            if photo_path:
-                filename = os.path.basename(urllib.parse.urlparse(photo_path).path)
-                local_path = os.path.join(UPLOAD_DIR, filename)
-                if not os.path.isfile(local_path):
-                    continue
-                with open(local_path, "rb") as photo_file:
-                    bot.send_photo(uid, photo_file, caption=caption, parse_mode="HTML" if caption else None)
+            if photo_bytes:
+                bio = io.BytesIO(photo_bytes)
+                bio.name = photo_name
+                bot.send_photo(uid, bio, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
             elif photo_url:
-                bot.send_photo(uid, photo_url, caption=caption, parse_mode="HTML" if caption else None)
+                bot.send_photo(uid, photo_url, caption=formatted_html, parse_mode="HTML" if formatted_html else None)
             else:
-                bot.send_message(uid, caption, parse_mode="HTML")
+                bot.send_message(uid, formatted_html, parse_mode="HTML")
             sent += 1
-        except Exception as exc:
-            logging.warning("Broadcast failed for user %s: %s", uid, exc)
+        except Exception:
+            pass
 
     add_log("BCAST", ADMIN_ID, f"Broadcast Sent to {sent} Users")
     return jsonify(success=True, sent=sent)
-
 
 
 @bot.message_handler(commands=["start"])
