@@ -1,10 +1,8 @@
 """
-FISHKA STUDIO — Premium AI Prompt Studio
-Telegram Mini App with prompt creation and secure administration
+FISHKA STUDIO — Christmas Premium Edition 🎄
+Telegram Mini App with Admin Logs, Photo Broadcast, Stars Monetization & Referral System
 Python 3.10+
 Install: pip install flask pyTelegramBotAPI requests
-Optional environment: PUBLIC_URL, PROMO_DB_PATH
-For persistent promo codes on Render, mount a persistent disk and point PROMO_DB_PATH to it.
 """
 import os
 import io
@@ -13,11 +11,6 @@ import time
 import threading
 import logging
 import urllib.parse
-import hashlib
-import hmac
-import json
-import sqlite3
-from functools import wraps
 import requests
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template_string
@@ -25,8 +18,8 @@ import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, LabeledPrice, PreCheckoutQuery
 
 # CONFIG
-TOKEN = "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
-PUBLIC_URL = os.getenv("PUBLIC_URL", "https://fishkastudio.onrender.com")
+TOKEN = os.getenv("BOT_TOKEN") or "9197238423:AAEa5uX09HhWA3AscWjR7F6Rq28RQz6udWs"
+PUBLIC_URL = "https://fishkastudio.onrender.com"
 ADMIN_ID = 5339449228
 VIP_PRICE_STARS = 10  # ⭐ Цена VIP
 
@@ -45,29 +38,6 @@ STATS = {
     "recent_logs": []
 }
 MAX_LOGS = 50
-PROMO_CODES = {}
-PROMO_DB_PATH = os.getenv("PROMO_DB_PATH", "fishka_data.db")
-
-def init_promo_db():
-    with sqlite3.connect(PROMO_DB_PATH) as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS promo_codes (
-            code TEXT PRIMARY KEY, max_uses INTEGER NOT NULL, used INTEGER NOT NULL,
-            reward TEXT NOT NULL, amount INTEGER NOT NULL, users_json TEXT NOT NULL
-        )""")
-        for code, max_uses, used, reward, amount, users_json in con.execute(
-            "SELECT code,max_uses,used,reward,amount,users_json FROM promo_codes"
-        ):
-            PROMO_CODES[code] = {"max":max_uses,"used":used,"reward":reward,
-                                 "amount":amount,"users":json.loads(users_json)}
-
-def persist_promo(code):
-    p = PROMO_CODES[code]
-    with sqlite3.connect(PROMO_DB_PATH) as con:
-        con.execute("""INSERT OR REPLACE INTO promo_codes
-            (code,max_uses,used,reward,amount,users_json) VALUES (?,?,?,?,?,?)""",
-            (code,p["max"],p["used"],p["reward"],p["amount"],json.dumps(p["users"])))
-
-init_promo_db()
 
 def add_log(log_type, user_id, title, details=""):
     STATS["recent_logs"].insert(0, {
@@ -86,7 +56,6 @@ def get_or_create_user(user_id):
     if user_id not in USERS_DB:
         USERS_DB[user_id] = {
             "is_vip": False,
-            "is_banned": False,
             "bonus_generations": 0,
             "used_today": 0,
             "last_gen_date": today,
@@ -99,48 +68,6 @@ def get_or_create_user(user_id):
             USERS_DB[user_id]["used_today"] = 0
             USERS_DB[user_id]["last_gen_date"] = today
     return USERS_DB[user_id]
-
-
-
-
-def telegram_user_id():
-    """Return a verified Telegram WebApp user ID; never trust a client-supplied ID."""
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    if not init_data or not TOKEN:
-        return None
-    try:
-        parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-        received_hash = parsed.pop("hash", None)
-        if not received_hash:
-            return None
-        check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-        secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
-        expected = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, received_hash):
-            return None
-        user_data = json.loads(parsed.get("user", "{}"))
-        return int(user_data.get("id", 0)) or None
-    except Exception:
-        return None
-
-
-def require_user():
-    uid = telegram_user_id()
-    if not uid:
-        return None, (jsonify(error="Откройте приложение через Telegram"), 401)
-    user = get_or_create_user(uid)
-    if user.get("is_banned"):
-        return None, (jsonify(error="Ваш аккаунт заблокирован"), 403)
-    return uid, None
-
-
-def require_admin():
-    uid, error = require_user()
-    if error:
-        return None, error
-    if uid != ADMIN_ID:
-        return None, (jsonify(error="Access denied"), 403)
-    return uid, None
 
 
 HTML_TEMPLATE = r"""
@@ -202,6 +129,70 @@ body::before {
     animation: nebulaPulse 10s infinite alternate;
 }
 @keyframes nebulaPulse { 0% { opacity: 0.7; } 100% { opacity: 1; } }
+
+/* Realistic Moon */
+.intro-moon-real {
+    position: absolute; top: 8%; right: 15%;
+    width: 90px; height: 90px; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #FFFDF5 0%, #E8E2CE 50%, #B8AF95 100%);
+    box-shadow: 0 0 60px rgba(255, 253, 245, 0.4), inset -10px -10px 20px rgba(0,0,0,0.5);
+    animation: floatMoon 6s ease-in-out infinite alternate;
+}
+.intro-moon-real::after {
+    content: ''; position: absolute; inset: -20px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.15) 0%, transparent 60%);
+}
+@keyframes floatMoon { 0% { transform: translateY(0); } 100% { transform: translateY(-10px); } }
+
+/* Starry Sky Layer */
+.intro-stars-bg {
+    position: absolute; inset: 0;
+    background-image: 
+        radial-gradient(1px 1px at 10% 20%, rgba(255,255,255,0.8), transparent),
+        radial-gradient(1.5px 1.5px at 30% 70%, rgba(255,255,255,0.6), transparent),
+        radial-gradient(1px 1px at 50% 40%, rgba(255,255,255,0.9), transparent),
+        radial-gradient(2px 2px at 70% 10%, rgba(255,255,255,0.4), transparent),
+        radial-gradient(1px 1px at 90% 80%, rgba(255,255,255,0.7), transparent);
+    background-size: 200px 200px;
+    animation: starsTwinkle 4s infinite alternate;
+}
+@keyframes starsTwinkle { 0% { opacity: 0.6; } 100% { opacity: 1; } }
+
+/* Custom SVG Sleigh & Reindeer */
+.sleigh-svg-container {
+    position: absolute; top: 30%; left: -300px;
+    width: 250px; height: 100px;
+    animation: flyAcross 5s cubic-bezier(0.4, 0, 0.6, 1) forwards;
+    z-index: 10;
+}
+@keyframes flyAcross {
+    0% { left: -300px; top: 35%; transform: rotate(-8deg) scale(0.8); opacity: 0; }
+    10% { opacity: 1; }
+    40% { top: 25%; transform: rotate(3deg) scale(1); }
+    70% { top: 35%; transform: rotate(-3deg) scale(1.1); }
+    90% { opacity: 1; }
+    100% { left: 110vw; top: 20%; transform: rotate(5deg) scale(0.9); opacity: 0; }
+}
+.sleigh-glow {
+    position: absolute; top: 30%; left: -300px;
+    width: 300px; height: 60px;
+    background: linear-gradient(90deg, transparent, rgba(230, 194, 122, 0.3) 80%, rgba(255, 255, 255, 0.8));
+    border-radius: 50%;
+    filter: blur(8px);
+    animation: flyGlow 5s cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+@keyframes flyGlow {
+    0% { left: -300px; top: 35%; opacity: 0; }
+    10% { opacity: 1; }
+    40% { top: 25%; }
+    70% { top: 35%; }
+    90% { opacity: 1; }
+    100% { left: 110vw; top: 20%; opacity: 0; }
+}
+/* SVG Animate Properties */
+.reindeer-leg { animation: runLeg 0.4s ease-in-out infinite alternate; transform-origin: top center; }
+.reindeer-leg:nth-child(2) { animation-delay: 0.2s; }
+@keyframes runLeg { 0% { transform: rotate(-20deg); } 100% { transform: rotate(20deg); } }
 
 /* Elegant Title */
 .intro-title {
@@ -371,37 +362,8 @@ textarea { min-height: 110px; line-height: 1.6; }
 .ny-btn:active { transform: scale(0.95); }
 
 /* Utilities */
- .ambient-grain { position:fixed; inset:0; z-index:0; pointer-events:none; opacity:.12; background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.22'/%3E%3C/svg%3E"); } 
-.intro-orbit { position:absolute; border:1px solid rgba(208,198,255,.18); border-radius:50%; transform:rotate(-25deg); filter:drop-shadow(0 0 24px rgba(151,130,239,.18)); }
-.intro-orbit-one { width:340px; height:150px; animation:orbitDrift 12s ease-in-out infinite alternate; }
-.intro-orbit-two { width:460px; height:220px; transform:rotate(38deg); animation:orbitDrift 16s ease-in-out infinite alternate-reverse; }
-.intro-glass-shape { position:absolute; width:170px; height:170px; border-radius:38px; transform:rotate(35deg); background:linear-gradient(135deg,rgba(191,178,255,.16),rgba(74,180,197,.05)); border:1px solid rgba(220,215,255,.18); box-shadow:inset 0 0 60px rgba(255,255,255,.04),0 0 100px rgba(117,102,202,.16); backdrop-filter:blur(8px); }
-@keyframes orbitDrift { from {translate:-14px -10px; rotate:-5deg;} to {translate:18px 12px; rotate:7deg;} }
+#snow-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; opacity: 0.6; }
 .hidden { display: none !important; }
-
-/* Motion-led visual system */
-:root { --gold:#b9a2ff; --gold-bright:#e5ddff; --red:#5542a5; --red-bright:#8e7ae0; --bg-dark:#080912; --bg-panel:rgba(19,20,36,.72); }
-body { background:radial-gradient(ellipse at 18% 18%,#252044 0,transparent 38%),radial-gradient(ellipse at 82% 72%,#142b3b 0,transparent 42%),#080912; background-attachment:fixed; }
-body::before { background:linear-gradient(120deg,rgba(8,9,18,.2),rgba(8,9,18,.7)),radial-gradient(circle at 20% 20%,rgba(139,118,226,.2),transparent 38%),radial-gradient(circle at 80% 75%,rgba(50,150,170,.13),transparent 42%); transition:transform .25s ease-out; }
-.panel,.user-status-card { border:1px solid rgba(205,195,255,.13); box-shadow:0 18px 55px rgba(0,0,0,.24); }
-.panel { animation:contentIn .65s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes contentIn { from {opacity:0; transform:translateY(18px) scale(.985); filter:blur(5px)} to {opacity:1; transform:none; filter:blur(0)} }
-.chip { border-radius:12px; padding:10px 14px; }
-.chip.active { background:linear-gradient(135deg,#d9d0ff,#8e7ae0); color:#111020; border-color:transparent; box-shadow:0 8px 26px rgba(142,122,224,.25); }
-.style-rail { position:fixed; z-index:101; bottom:68px; left:12px; right:12px; padding:10px; margin:0; border:1px solid rgba(220,215,255,.13); border-radius:18px; background:rgba(12,13,26,.88); backdrop-filter:blur(22px); box-shadow:0 12px 40px rgba(0,0,0,.35); }
-.style-rail .chip { flex:0 0 auto; }
-body { padding-bottom:170px; }
-.nav { background:rgba(8,9,18,.94); }
-.field-label,.result-heading { display:block; color:var(--text-muted); font-size:11px; letter-spacing:1px; text-transform:uppercase; margin:10px 0 8px; }
-.premium-select { width:100%; padding:14px; margin-bottom:12px; color:white; background:#141528; border:1px solid rgba(205,195,255,.18); border-radius:12px; outline:none; }
-.result-block { margin-bottom:14px; }
-.result-text { white-space:pre-wrap; overflow-wrap:anywhere; background:rgba(0,0,0,.28); padding:15px; border-radius:12px; font-size:13px; line-height:1.65; border:1px solid rgba(255,255,255,.07); }
-.admin-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-.promo-list { margin-top:12px; font-size:12px; color:var(--text-muted); }
-input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; background:rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.1); border-radius:12px; }
-.mic-btn { border:1px solid rgba(205,195,255,.2); color:#e5ddff; cursor:pointer; }
-@media (max-width:560px) { .style-rail { bottom:66px; } .style-rail .chip { font-size:11px; padding:9px 11px; } }
-
 </style>
 </head>
 <body data-theme="dark">
@@ -410,33 +372,85 @@ input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; backgr
 <div id="intro-screen">
     <div class="intro-nebula"></div>
     <div class="intro-stars-bg"></div>
-    <div class="intro-orbit intro-orbit-one"></div>
-    <div class="intro-orbit intro-orbit-two"></div>
-    <div class="intro-glass-shape"></div>
+    <div class="intro-moon-real"></div>
+    
+    <div class="sleigh-glow"></div>
+    <div class="sleigh-svg-container">
+        <!-- Custom Drawn Reindeer & Sleigh -->
+        <svg viewBox="0 0 250 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Trail/Stars -->
+            <path d="M10 50 Q 30 40 50 50" stroke="rgba(255,255,255,0.4)" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/>
+            
+            <!-- Reindeer 1 (Front) -->
+            <g transform="translate(10, 30)">
+                <path class="reindeer-leg" d="M15 30 L12 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
+                <path class="reindeer-leg" d="M25 30 L28 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
+                <path d="M10 20 Q 20 10 30 20 L35 30 Q 20 35 10 30 Z" fill="#A68A64"/>
+                <!-- Head -->
+                <path d="M30 15 L40 10 L45 18 L35 22 Z" fill="#A68A64"/>
+                <!-- Antlers -->
+                <path d="M35 12 L30 2 M35 12 L42 4 M30 2 L25 5 M42 4 L45 0" stroke="#D4C4A3" stroke-width="2" stroke-linecap="round"/>
+                <!-- Glowing Nose -->
+                <circle cx="45" cy="18" r="3" fill="#FF0000" filter="drop-shadow(0 0 4px #FF0000)"/>
+                <!-- Harness -->
+                <path d="M20 20 L40 18" stroke="#B91C1C" stroke-width="1.5"/>
+            </g>
+
+            <!-- Reindeer 2 (Back) -->
+            <g transform="translate(70, 30)">
+                <path class="reindeer-leg" d="M15 30 L12 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
+                <path class="reindeer-leg" d="M25 30 L28 45" stroke="#D4C4A3" stroke-width="3" stroke-linecap="round"/>
+                <path d="M10 20 Q 20 10 30 20 L35 30 Q 20 35 10 30 Z" fill="#A68A64"/>
+                <path d="M30 15 L40 10 L45 18 L35 22 Z" fill="#A68A64"/>
+                <path d="M35 12 L30 2 M35 12 L42 4 M30 2 L25 5 M42 4 L45 0" stroke="#D4C4A3" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="45" cy="18" r="3" fill="#FF0000" filter="drop-shadow(0 0 4px #FF0000)"/>
+                <path d="M20 20 L40 18" stroke="#B91C1C" stroke-width="1.5"/>
+            </g>
+
+            <!-- Sleigh (Santa) -->
+            <g transform="translate(130, 25)">
+                <!-- Sleigh Body -->
+                <path d="M10 30 Q 15 50 30 50 L 80 50 Q 90 50 90 40 L 90 25 Q 70 25 50 25 Z" fill="#991B1B"/>
+                <path d="M10 30 Q 15 50 30 50 L 80 50 Q 90 50 90 40" stroke="var(--gold)" stroke-width="2" fill="none"/>
+                <!-- Skis -->
+                <path d="M5 52 L 95 52 Q 105 52 105 45" stroke="var(--gold)" stroke-width="3" stroke-linecap="round" fill="none"/>
+                <!-- Santa Body -->
+                <circle cx="40" cy="15" r="8" fill="#F8FAFC"/> <!-- Face -->
+                <path d="M30 20 Q 40 40 50 20 Z" fill="#991B1B"/> <!-- Coat -->
+                <!-- Hat -->
+                <path d="M32 10 Q 40 0 48 10 L 50 12 L 30 12 Z" fill="#DC2626"/>
+                <circle cx="50" cy="12" r="3" fill="#FFF"/> <!-- Pompom -->
+                <!-- Sack -->
+                <path d="M70 25 C 65 20 80 15 85 25 L 80 40 L 70 40 Z" fill="#4A1C1C"/>
+                <!-- Reins -->
+                <path d="M20 20 C 0 15 -30 20 -50 15" stroke="#B91C1C" stroke-width="1.5" fill="none"/>
+            </g>
+        </svg>
+    </div>
 
     <div class="intro-title">
         <h1>Fishka Studio</h1>
-        <p>VISUAL PROMPT STUDIO</p>
+        <p>Premium AI Prompts</p>
     </div>
     
     <div class="intro-loader-line"></div>
 </div>
 
-<div class="ambient-grain" aria-hidden="true"></div>
+<canvas id="snow-canvas"></canvas>
 
 <!-- MAIN APP -->
 <div class="app" id="main-app">
     <header class="header">
         <div class="logo-area">
-            <div class="logo-mark">F</div>
+            <div class="logo-mark">🎄</div>
             <div class="logo-text">
                 <h1>FISHKA</h1>
                 <span>Premium AI</span>
             </div>
         </div>
         <div style="display:flex; gap:8px;">
-            <button class="theme-btn" id="music-toggle" onclick="toggleMusic()"></button>
-            <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">️</button>
+            <button class="theme-btn" id="music-toggle" onclick="toggleMusic()">🎵</button>
+            <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">☀️</button>
         </div>
     </header>
 
@@ -459,44 +473,32 @@ input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; backgr
                 <span class="limit-badge" id="limit-text">25 / 25</span>
             </div>
             <div class="input-wrap">
-                <textarea id="prompt" maxlength="1200" placeholder="Опишите вашу идею..."></textarea>
-                <button class="mic-btn" type="button" onclick="startVoice()" aria-label="Голосовой ввод">MIC</button>
+                <textarea id="prompt" maxlength="1200" placeholder="Describe your concept..."></textarea>
+                <button class="mic-btn" onclick="startVoice()">🎤</button>
             </div>
-            <div class="chips style-rail" id="styles" aria-label="Визуальный стиль">
-                <button class="chip active" data-style="cinematic">Кинематографичный</button>
-                <button class="chip" data-style="realistic">Фотореализм</button>
-                <button class="chip" data-style="editorial">Редакционный</button>
-                <button class="chip" data-style="anime">Аниме</button>
-                <button class="chip" data-style="fantasy">Фэнтези</button>
-                <button class="chip" data-style="minimal">Минимализм</button>
+            <div class="chips" id="styles">
+                <button class="chip active" data-style="cinematic">Cinematic</button>
+                <button class="chip" data-style="realistic">Realistic</button>
+                <button class="chip" data-style="anime">Anime</button>
+                <button class="chip" data-style="fantasy">Fantasy</button>
             </div>
         </div>
 
         <div class="panel">
             <div class="section-head"><h2>Configuration</h2></div>
-            <label class="field-label" for="goal">Тип результата</label>
-            <select id="goal" class="premium-select">
-                <option value="image">Генерация изображения</option>
-                <option value="character">Дизайн персонажа</option>
-                <option value="logo">Логотип и брендинг</option>
+            <select id="goal" style="width:100%; padding:14px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); border-radius:12px; color:#fff; margin-bottom:16px; outline:none;">
+                <option value="image">Image Generation</option>
+                <option value="character">Character Design</option>
+                <option value="logo">Logo / Branding</option>
             </select>
-            <label class="field-label" for="aspect-ratio">Соотношение сторон</label>
-            <select id="aspect-ratio" class="premium-select">
-                <option value="1:1">1:1 — квадрат</option>
-                <option value="16:9">16:9 — широкий</option>
-                <option value="9:16">9:16 — вертикальный</option>
-                <option value="4:3">4:3 — классический</option>
-                <option value="3:4">3:4 — портрет</option>
-            </select>
-            <button class="btn-primary" id="enhance" onclick="enhancePrompt()">Создать промпт</button>
-            <button class="btn-secondary" onclick="getRandomIdea()">Случайная идея</button>
+            <button class="btn-primary" id="enhance" onclick="enhancePrompt()">Enhance Prompt</button>
+            <button class="btn-secondary" onclick="getRandomIdea()">Random Idea</button>
             <div class="loader" id="loader"><div class="spinner"></div><span>Generating...</span></div>
         </div>
 
         <div class="panel hidden" id="result-panel">
             <div class="section-head"><h2>Output</h2></div>
-            <div class="result-block"><div class="result-heading">English prompt</div><div class="result-text" id="result-text"></div></div>
-            <div class="result-block"><div class="result-heading">Русский промпт</div><div class="result-text" id="result-text-ru"></div></div>
+            <div class="result-text" id="result-text" style="background:rgba(0,0,0,0.3); padding:16px; border-radius:12px; font-family:monospace; font-size:13px; line-height:1.6; margin-bottom:16px; border:1px solid rgba(255,255,255,0.05);"></div>
             <button class="btn-primary" onclick="copyResult()">Copy to Clipboard</button>
             <button class="btn-secondary" onclick="shareResult()">Publish to Gallery</button>
         </div>
@@ -520,12 +522,7 @@ input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; backgr
         </div>
 
         <div class="panel">
-            <div class="section-head"><h2>Промокод</h2></div>
-            <input type="text" id="promo-redeem-code" placeholder="Введите промокод">
-            <button class="btn-secondary" onclick="redeemPromo()">Активировать</button>
-        </div>
-        <div class="panel">
-            <div class="section-head"><h2>Реферальная программа</h2></div>
+            <div class="section-head"><h2>Referral Program</h2></div>
             <p style="font-size:13px; color:var(--text-muted); margin-top:0; line-height:1.6;">Invite friends and get <b style="color:var(--gold);">+5 bonus generations</b> for each!</p>
             <input type="text" id="ref-link-input" readonly value="Loading..." style="margin-bottom:12px;">
             <button class="btn-secondary" onclick="copyRefLink()">Copy Link</button>
@@ -553,31 +550,8 @@ input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; backgr
             <button class="btn-danger" onclick="adminClearGallery()">Clear Gallery</button>
         </div>
 
-
         <div class="panel">
-            <div class="section-head"><h2>Управление пользователями</h2></div>
-            <input type="number" id="admin-target-id" placeholder="Telegram ID пользователя">
-            <div class="admin-actions">
-                <button class="btn-secondary" onclick="adminUserAction('grant_vip')">Выдать VIP</button>
-                <button class="btn-secondary" onclick="adminUserAction('ban')">Заблокировать</button>
-                <button class="btn-secondary" onclick="adminUserAction('unban')">Разблокировать</button>
-            </div>
-        </div>
-        <div class="panel">
-            <div class="section-head"><h2>Промокоды</h2></div>
-            <input type="text" id="promo-code" placeholder="Название промокода">
-            <input type="number" id="promo-activations" min="1" placeholder="Количество активаций">
-            <select id="promo-reward" class="premium-select">
-                <option value="vip">VIP-доступ</option>
-                <option value="generations">Бонусные генерации</option>
-            </select>
-            <input type="number" id="promo-amount" min="1" value="10" placeholder="Размер награды / генераций">
-            <button class="btn-primary" onclick="adminCreatePromo()">Создать промокод</button>
-            <div id="promo-admin-list" class="promo-list"></div>
-        </div>
-
-        <div class="panel">
-            <div class="section-head"><h2>Рассылка</h2></div>
+            <div class="section-head"><h2>Broadcast</h2></div>
             <textarea id="broadcast-msg" style="min-height:80px; margin-bottom:12px;" placeholder="Message text..."></textarea>
             <input type="text" id="broadcast-photo-url" placeholder="Photo URL (optional)" style="margin-bottom:12px;">
             <button class="btn-primary" id="btn-broadcast" onclick="adminBroadcast()">Send Broadcast</button>
@@ -601,7 +575,7 @@ input[type=number] { width:100%; padding:14px; margin:7px 0; color:white; backgr
 <!-- NY MODAL -->
 <div id="ny-modal">
     <div class="ny-card">
-        <div class="ny-emoji"></div>
+        <div class="ny-emoji">🎉</div>
         <h2 class="ny-title">С Новым Годом!</h2>
         <p class="ny-subtitle">Пусть этот год принесёт вам вдохновение, удачу и множество креативных идей.</p>
         <button class="ny-btn" onclick="closeNYModal()">Продолжить</button>
@@ -616,28 +590,8 @@ tg?.ready(); tg?.expand();
 
 const ADMIN_ID = 5339449228;
 const currentUserId = tg?.initDataUnsafe?.user?.id || 0;
-const initData = tg?.initData || "";
-const apiHeaders = {"Content-Type":"application/json", "X-Telegram-Init-Data":initData};
-let selectedStyle = "cinematic";
-document.querySelectorAll("#styles .chip").forEach(chip => chip.addEventListener("click", () => {
-    document.querySelectorAll("#styles .chip").forEach(x => x.classList.remove("active"));
-    chip.classList.add("active"); selectedStyle = chip.dataset.style;
-}));
-document.addEventListener("pointermove", e => {
-    const x=(e.clientX/window.innerWidth-.5)*12, y=(e.clientY/window.innerHeight-.5)*12;
-    document.body.style.setProperty("--px", x+"px"); document.body.style.setProperty("--py", y+"px");
-    document.body.style.backgroundPosition = `${50+x*.15}% ${50+y*.15}%`;
-});
-function startVoice(){
-    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!SR) return toast("Голосовой ввод не поддерживается этим браузером");
-    const rec=new SR(); rec.lang="ru-RU"; rec.interimResults=false;
-    rec.onresult=e=>{document.getElementById("prompt").value += (document.getElementById("prompt").value?" ":"")+e.results[0][0].transcript;};
-    rec.onerror=()=>toast("Не удалось распознать речь");
-    rec.start(); toast("Слушаю...");
-}
 
-if (currentUserId === ADMIN_ID && initData) {
+if (currentUserId === ADMIN_ID || window.location.search.includes('admin=1')) {
     document.getElementById('nav-adm').classList.remove('hidden');
 }
 
@@ -646,6 +600,37 @@ setTimeout(() => {
     document.getElementById('intro-screen').classList.add('hidden');
     document.getElementById('main-app').classList.add('visible');
 }, 4500); // 4.5 секунды на анимацию полета и появление
+
+/* SNOWFALL */
+const canvas = document.getElementById('snow-canvas');
+const ctx = canvas.getContext('2d');
+let flakes = [];
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+resizeCanvas(); window.addEventListener('resize', resizeCanvas);
+
+function initFlakes() {
+    flakes = [];
+    for (let i = 0; i < 60; i++) {
+        flakes.push({
+            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
+            r: Math.random() * 1.5 + 0.5, s: Math.random() * 0.5 + 0.2,
+            drift: Math.random() * 0.4 - 0.2, o: Math.random() * 0.5 + 0.3
+        });
+    }
+}
+initFlakes();
+
+function drawSnow() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    flakes.forEach(f => {
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${f.o})`; ctx.fill();
+        f.y += f.s; f.x += f.drift;
+        if (f.y > canvas.height) { f.y = -5; f.x = Math.random() * canvas.width; }
+    });
+    requestAnimationFrame(drawSnow);
+}
+drawSnow();
 
 /* MUSIC (Silent Night melody via Web Audio) */
 let audioCtx = null, musicInterval = null, musicPlaying = false;
@@ -677,14 +662,13 @@ function toggleMusic() {
     if (musicPlaying) { musicPlaying = false; clearTimeout(musicInterval); document.getElementById('music-toggle').style.color = ''; }
     else startMusic();
 }
-
+document.addEventListener('click', function f() { if(!musicPlaying) startMusic(); document.removeEventListener('click', f); }, { once: true });
 
 /* THEME */
-function togglet t = audioCtx.currentTime + 0.1;
-
+function toggleTheme() {
     const isDark = document.body.getAttribute('data-theme') === 'dark';
     document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
-    document.getElementById('theme-toggle').textContent = isDark ? '' : '️';
+    document.getElementById('theme-toggle').textContent = isDark ? '🌙' : '☀️';
     // (В реальном проекте тут переключение CSS переменных для светлой темы)
 }
 
@@ -702,7 +686,6 @@ function closeNYModal() { document.getElementById('ny-modal').classList.remove('
 
 /* CORE LOGIC */
 function switchTab(t) {
-    if(t==="admin" && currentUserId!==ADMIN_ID) return toast("Доступ запрещён");
     ['generator','gallery','profile','admin'].forEach(x => document.getElementById('tab-'+x).classList.add('hidden'));
     document.getElementById('tab-'+t).classList.remove('hidden');
     document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
@@ -713,7 +696,7 @@ function switchTab(t) {
 
 async function loadUserData() {
     try {
-        const r = await fetch('/api/user_info', {headers:{"X-Telegram-Init-Data":initData}}); const d = await r.json();
+        const r = await fetch(`/api/user_info?user_id=${currentUserId}`); const d = await r.json();
         if (d.banner) { /* ... */ }
         const b = document.getElementById('user-status-badge');
         if (d.is_vip) { b.className = 'vip-badge'; b.textContent = 'VIP UNLIMITED'; document.getElementById('limit-text').textContent = '∞'; }
@@ -725,27 +708,18 @@ async function loadUserData() {
 loadUserData();
 
 async function enhancePrompt() {
-    const p = document.getElementById('prompt').value.trim();
-    if(!p) return toast("Введите идею");
-    document.getElementById('loader').style.display = 'block';
-    document.getElementById('result-panel').classList.add('hidden');
+    const p = document.getElementById('prompt').value.trim(); if(!p) return toast("Enter idea");
+    document.getElementById('loader').style.display = 'block'; document.getElementById('result-panel').classList.add('hidden');
     try {
-        const r=await fetch('/api/enhance', {method:'POST',headers:apiHeaders,
-          body:JSON.stringify({prompt:p,style:selectedStyle,goal:document.getElementById("goal").value,
-            aspect_ratio:document.getElementById("aspect-ratio").value})});
-        const d=await r.json();
-        if(d.prompt){
-            document.getElementById('result-text').textContent=d.prompt;
-            document.getElementById('result-text-ru').textContent=d.prompt_ru||"Русская версия не получена";
-            document.getElementById('result-panel').classList.remove('hidden');
-            loadUserData(); toast("Промпты готовы");
-        } else toast(d.error||"Ошибка генерации");
-    } catch(e){toast("Ошибка соединения");}
-    finally{document.getElementById('loader').style.display='none';}
+        const r = await fetch('/api/enhance', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ prompt: p, style:'cinematic', goal:'image', user_id: currentUserId }) });
+        const d = await r.json();
+        if(d.prompt) { document.getElementById('result-text').textContent = d.prompt; document.getElementById('result-panel').classList.remove('hidden'); loadUserData(); toast("Done"); }
+        else toast(d.error);
+    } catch(e) { toast("Error"); } finally { document.getElementById('loader').style.display = 'none'; }
 }
 
-function copyResult() { navigator.clipboard.writeText("ENGLISH:\n"+document.getElementById('result-text').textContent+"\n\nРУССКИЙ:\n"+document.getElementById('result-text-ru').textContent); toast("Скопировано"); }
-async function shareResult() { await fetch('/api/gallery', { method:'POST', headers:apiHeaders, body: JSON.stringify({ prompt: document.getElementById('result-text').textContent }) }); toast("Published"); }
+function copyResult() { navigator.clipboard.writeText(document.getElementById('result-text').textContent); toast("Copied"); }
+async function shareResult() { await fetch('/api/gallery', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ prompt: document.getElementById('result-text').textContent, user_id: currentUserId }) }); toast("Published"); }
 
 async function loadGallery() {
     const g = document.getElementById('gallery-list');
@@ -757,7 +731,7 @@ async function loadGallery() {
 
 async function buyVipStars() {
     try {
-        const r = await fetch('/api/buy_vip', { method:'POST', headers:apiHeaders, body: JSON.stringify({}) });
+        const r = await fetch('/api/buy_vip', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ user_id: currentUserId }) });
         const d = await r.json();
         if(d.invoice_url && tg?.openInvoice) tg.openInvoice(d.invoice_url, s => { if(s==='paid'){ loadUserData(); toast("VIP Activated"); } });
     } catch(e){}
@@ -767,39 +741,20 @@ function getRandomIdea() { const i = ["Futuristic city overgrown with cherry blo
 function escapeHtml(t){ return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function toast(t){ const e = document.getElementById('toast'); e.textContent = t; e.classList.add('show'); setTimeout(()=>e.classList.remove('show'), 3000); }
 
-
-async function adminUserAction(action){
-    const target=document.getElementById("admin-target-id").value;
-    if(!/^\d+$/.test(target)) return toast("Введите корректный Telegram ID");
-    const r=await fetch("/api/admin/user_action",{method:"POST",headers:apiHeaders,body:JSON.stringify({target_id:Number(target),action})});
-    const d=await r.json(); toast(d.success?"Готово":(d.error||"Ошибка"));
-}
-async function adminCreatePromo(){
-    const payload={code:document.getElementById("promo-code").value,activations:Number(document.getElementById("promo-activations").value),
-      reward:document.getElementById("promo-reward").value,amount:Number(document.getElementById("promo-amount").value)};
-    const r=await fetch("/api/admin/promo_create",{method:"POST",headers:apiHeaders,body:JSON.stringify(payload)});
-    const d=await r.json(); toast(d.success?"Промокод создан":(d.error||"Ошибка")); loadAdminStats();
-}
-async function redeemPromo(){
-    const code=document.getElementById("promo-redeem-code").value.trim();
-    const r=await fetch("/api/promo/redeem",{method:"POST",headers:apiHeaders,body:JSON.stringify({code})});
-    const d=await r.json(); toast(d.success?d.message:(d.error||"Ошибка")); loadUserData();
-}
-
 async function loadAdminStats() {
     try {
-        const r = await fetch('/api/admin/stats', { method:'POST', headers:apiHeaders, body: JSON.stringify({}) });
+        const r = await fetch('/api/admin/stats', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID }) });
         const d = await r.json();
         if(d.users !== undefined) {
             document.getElementById('adm-stat-users').textContent = d.users;
             document.getElementById('adm-stat-gens').textContent = d.generations;
             document.getElementById('adm-stat-stars').textContent = d.stars;
-            document.getElementById('promo-admin-list').textContent = (d.promos||[]).map(p=>`${p.code} — ${p.used}/${p.max} — ${p.reward}`).join(' | ');\n            document.getElementById('admin-logs-list').innerHTML = d.logs.map(l => `<div style="background:rgba(0,0,0,0.2); padding:10px; border-radius:8px; margin-bottom:6px; border-left:2px solid var(--gold);"><div style="display:flex; justify-content:space-between; color:var(--text-muted); font-size:10px; margin-bottom:4px;"><span>${l.type}</span><span>${l.time}</span></div><div style="font-weight:500;">${escapeHtml(l.title)}</div></div>`).join('');
+            document.getElementById('admin-logs-list').innerHTML = d.logs.map(l => `<div style="background:rgba(0,0,0,0.2); padding:10px; border-radius:8px; margin-bottom:6px; border-left:2px solid var(--gold);"><div style="display:flex; justify-content:space-between; color:var(--text-muted); font-size:10px; margin-bottom:4px;"><span>${l.type}</span><span>${l.time}</span></div><div style="font-weight:500;">${escapeHtml(l.title)}</div></div>`).join('');
         }
     } catch(e){}
 }
-async function adminClearGallery() { if(!confirm("Clear?")) return; await fetch('/api/admin/clear_gallery', { method:'POST', headers:apiHeaders, body: JSON.stringify({}) }); toast("Cleared"); loadAdminStats(); }
-async function adminBroadcast() { const t = document.getElementById('broadcast-msg').value; if(!t) return; const f = new FormData(); f.append('text', t); await fetch('/api/admin/broadcast', { method:'POST', headers:{'X-Telegram-Init-Data':initData}, body: f }); toast("Sent"); loadAdminStats(); }
+async function adminClearGallery() { if(!confirm("Clear?")) return; await fetch('/api/admin/clear_gallery', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ admin_id: currentUserId || ADMIN_ID }) }); toast("Cleared"); loadAdminStats(); }
+async function adminBroadcast() { const t = document.getElementById('broadcast-msg').value; if(!t) return; const f = new FormData(); f.append('admin_id', currentUserId || ADMIN_ID); f.append('text', t); await fetch('/api/admin/broadcast', { method:'POST', body: f }); toast("Sent"); loadAdminStats(); }
 </script>
 </body>
 </html>
@@ -813,8 +768,7 @@ def index():
 
 @app.route("/api/user_info", methods=["GET"])
 def get_user_info():
-    uid, error = require_user()
-    if error: return error
+    uid = request.args.get("user_id", 0)
     u = get_or_create_user(uid)
     return jsonify(
         is_vip=u["is_vip"],
@@ -827,14 +781,11 @@ def get_user_info():
 
 @app.route("/api/enhance", methods=["POST"])
 def enhance_prompt():
-    user_id, error = require_user()
-    if error: return error
     data = request.get_json(silent=True) or {}
     idea = str(data.get("prompt", "")).strip()
     style = str(data.get("style", "cinematic")).strip()
-    goal = str(data.get("goal", "image"))
-    aspect = str(data.get("aspect_ratio", "1:1"))
-    if aspect not in {"1:1","16:9","9:16","4:3","3:4"}: aspect = "1:1"
+    user_id = int(data.get("user_id") or 0)
+
     u = get_or_create_user(user_id)
     if not idea:
         return jsonify(error="Empty idea"), 400
@@ -843,12 +794,7 @@ def enhance_prompt():
     if not u["is_vip"] and u["used_today"] >= daily_limit:
         return jsonify(error="Дневной лимит исчерпан. Пригласите друзей или купите VIP!"), 403
 
-    system_prompt = f"""You are an expert visual prompt engineer. Create two polished, specific prompts from the user's idea.
-Style: {style}. Goal: {goal}. Aspect ratio: {aspect}.
-Return exactly two sections:
-EN: [detailed English prompt]
-RU: [faithful detailed Russian translation]
-Avoid generic filler, vague adjectives, and AI clichés. Include composition, lighting, lens/camera language where relevant, materials, texture, visual hierarchy, and negative constraints when useful."""
+    system_prompt = f"You are an expert AI prompt engineer. Rewrite the user's idea into a highly detailed English prompt. Style: {style}. Return ONLY the final prompt, no explanations."
     encoded_system = urllib.parse.quote(system_prompt)
     encoded_idea = urllib.parse.quote(idea)
 
@@ -857,98 +803,16 @@ Avoid generic filler, vague adjectives, and AI clichés. Include composition, li
     try:
         resp = requests.get(api_url, timeout=20)
         if resp.status_code == 200:
-            raw = resp.text.strip()
-            en_match = re.search(r"EN:\s*(.*?)\s*RU:\s*(.*)", raw, re.S | re.I)
-            if en_match:
-                enhanced, enhanced_ru = en_match.group(1).strip(), en_match.group(2).strip()
-            else:
-                enhanced, enhanced_ru = raw, "Перевод не удалось выделить. Повторите генерацию."
+            enhanced = resp.text.strip().replace('"', '').replace("'", "")
             STATS["total_generations"] += 1
             u["used_today"] += 1
             add_log("GEN", user_id, f"[{style}] Идея: {idea[:80]}", f"Промпт: {enhanced[:120]}")
-            return jsonify(prompt=enhanced, prompt_ru=enhanced_ru)
+            return jsonify(prompt=enhanced)
         add_log("ERR", user_id, f"API Error {resp.status_code}", idea[:80])
         return jsonify(error=f"API Error: {resp.status_code}"), 502
     except Exception as e:
         add_log("ERR", user_id, "Network Error", str(e)[:100])
         return jsonify(error=f"Network Error: {str(e)}"), 502
-
-
-
-
-
-@app.route("/api/admin/user_action", methods=["POST"])
-def admin_user_action():
-    admin_id, error = require_admin()
-    if error: return error
-    data = request.get_json(silent=True) or {}
-    try: target_id = int(data.get("target_id", 0))
-    except (TypeError, ValueError): target_id = 0
-    action = data.get("action")
-    if not target_id or target_id == ADMIN_ID:
-        return jsonify(error="Некорректный ID пользователя"), 400
-    user = get_or_create_user(target_id)
-    if action == "grant_vip":
-        user["is_vip"] = True
-        title = "VIP выдан администратором"
-    elif action == "ban":
-        user["is_banned"] = True
-        title = "Пользователь заблокирован"
-    elif action == "unban":
-        user["is_banned"] = False
-        title = "Пользователь разблокирован"
-    else:
-        return jsonify(error="Неизвестное действие"), 400
-    add_log("ADMIN", target_id, title)
-    return jsonify(success=True)
-
-
-@app.route("/api/admin/promo_create", methods=["POST"])
-def admin_promo_create():
-    admin_id, error = require_admin()
-    if error: return error
-    data = request.get_json(silent=True) or {}
-    code = re.sub(r"[^A-Z0-9_-]", "", str(data.get("code", "")).upper())[:32]
-    try:
-        activations, amount = int(data.get("activations", 0)), int(data.get("amount", 0))
-    except (TypeError, ValueError):
-        return jsonify(error="Неверное количество"), 400
-    reward = data.get("reward")
-    if not code or activations < 1 or activations > 100000 or amount < 1 or amount > 100000:
-        return jsonify(error="Проверьте код, число активаций и награду"), 400
-    if reward not in {"vip", "generations"}:
-        return jsonify(error="Неизвестная награда"), 400
-    if code in PROMO_CODES:
-        return jsonify(error="Такой промокод уже существует"), 409
-    PROMO_CODES[code] = {"max":activations,"used":0,"reward":reward,"amount":amount,"users":[]}
-    persist_promo(code)
-    add_log("PROMO", ADMIN_ID, f"Создан промокод {code}", f"{reward}: {amount}; активаций: {activations}")
-    return jsonify(success=True)
-
-
-@app.route("/api/promo/redeem", methods=["POST"])
-def redeem_promo():
-    user_id, error = require_user()
-    if error: return error
-    data = request.get_json(silent=True) or {}
-    code = re.sub(r"[^A-Z0-9_-]", "", str(data.get("code", "")).upper())[:32]
-    promo = PROMO_CODES.get(code)
-    if not promo: return jsonify(error="Промокод не найден"), 404
-    if user_id in promo["users"]: return jsonify(error="Вы уже активировали этот промокод"), 409
-    if promo["used"] >= promo["max"]: return jsonify(error="Лимит активаций исчерпан"), 410
-    user = get_or_create_user(user_id)
-    if promo["reward"] == "vip":
-        user["is_vip"] = True
-        message = "VIP успешно активирован"
-    else:
-        user["bonus_generations"] += promo["amount"]
-        message = f"Начислено генераций: {promo['amount']}"
-    promo["users"].append(user_id)
-    promo["used"] += 1
-    persist_promo(code)
-    add_log("PROMO", user_id, f"Активация промокода {code}", message)
-    return jsonify(success=True, message=message)
-
 
 
 @app.route("/api/gallery", methods=["GET"])
@@ -958,10 +822,9 @@ def get_gallery():
 
 @app.route("/api/gallery", methods=["POST"])
 def add_gallery():
-    user_id, error = require_user()
-    if error: return error
     data = request.get_json(silent=True) or {}
     prompt = str(data.get("prompt", "")).strip()
+    user_id = data.get("user_id", 0)
     if prompt:
         PUBLIC_GALLERY.insert(0, {"prompt": prompt, "date": datetime.now().strftime("%d.%m %H:%M")})
         if len(PUBLIC_GALLERY) > MAX_GALLERY_SIZE:
@@ -972,8 +835,8 @@ def add_gallery():
 
 @app.route("/api/buy_vip", methods=["POST"])
 def api_buy_vip():
-    user_id, error = require_user()
-    if error: return error
+    data = request.get_json(silent=True) or {}
+    user_id = int(data.get("user_id") or 0)
     if not user_id:
         return jsonify(error="Откройте приложение через Telegram"), 400
 
@@ -1014,14 +877,13 @@ def api_buy_vip():
 @app.route("/api/admin/stats", methods=["POST"])
 def admin_stats():
     data = request.get_json(silent=True) or {}
-    admin_id, error = require_admin()
-    if error: return error
+    if int(data.get("admin_id", 0)) != ADMIN_ID:
+        return jsonify(error="Access denied"), 403
     return jsonify(
         users=len(USERS_DB),
         generations=STATS["total_generations"],
         stars=STATS["total_stars_earned"],
-        logs=STATS["recent_logs"],
-        promos=[{"code":k,"max":v["max"],"used":v["used"],"reward":f'{v["reward"]} ({v["amount"]})'} for k,v in PROMO_CODES.items()]
+        logs=STATS["recent_logs"]
     )
 
 
@@ -1029,8 +891,8 @@ def admin_stats():
 def admin_set_banner():
     global GLOBAL_BANNER
     data = request.get_json(silent=True) or {}
-    admin_id, error = require_admin()
-    if error: return error
+    if int(data.get("admin_id", 0)) != ADMIN_ID:
+        return jsonify(error="Access denied"), 403
     GLOBAL_BANNER = str(data.get("banner", "")).strip()
     add_log("ADMIN", ADMIN_ID, "Обновлен баннер", GLOBAL_BANNER or "(удален)")
     return jsonify(success=True)
@@ -1039,8 +901,8 @@ def admin_set_banner():
 @app.route("/api/admin/grant_vip", methods=["POST"])
 def admin_grant_vip():
     data = request.get_json(silent=True) or {}
-    admin_id, error = require_admin()
-    if error: return error
+    if int(data.get("admin_id", 0)) != ADMIN_ID:
+        return jsonify(error="Access denied"), 403
     target_id = int(data.get("target_id", 0))
     u = get_or_create_user(target_id)
     u["is_vip"] = True
@@ -1051,8 +913,8 @@ def admin_grant_vip():
 @app.route("/api/admin/clear_gallery", methods=["POST"])
 def admin_clear_gallery():
     data = request.get_json(silent=True) or {}
-    admin_id, error = require_admin()
-    if error: return error
+    if int(data.get("admin_id", 0)) != ADMIN_ID:
+        return jsonify(error="Access denied"), 403
     PUBLIC_GALLERY.clear()
     add_log("ADMIN", ADMIN_ID, "Галерея очищена")
     return jsonify(success=True)
@@ -1061,13 +923,13 @@ def admin_clear_gallery():
 @app.route("/api/admin/broadcast", methods=["POST"])
 def admin_broadcast():
     if request.content_type and "multipart/form-data" in request.content_type:
-        admin_id = telegram_user_id() or 0
+        admin_id = int(request.form.get("admin_id", 0))
         text = str(request.form.get("text", "")).strip()
         photo_url = str(request.form.get("photo_url", "")).strip()
         photo_file = request.files.get("photo")
     else:
         data = request.get_json(silent=True) or {}
-        admin_id = telegram_user_id() or 0
+        admin_id = int(data.get("admin_id", 0))
         text = str(data.get("text", "")).strip()
         photo_url = str(data.get("photo_url", "")).strip()
         photo_file = None
