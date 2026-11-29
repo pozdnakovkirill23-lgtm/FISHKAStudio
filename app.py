@@ -680,7 +680,8 @@ function toggleMusic() {
 
 
 /* THEME */
-function toggleTheme() {
+function togglet t = audioCtx.currentTime + 0.1;
+
     const isDark = document.body.getAttribute('data-theme') === 'dark';
     document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
     document.getElementById('theme-toggle').textContent = isDark ? '' : '️';
